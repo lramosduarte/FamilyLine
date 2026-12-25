@@ -274,9 +274,26 @@ _G.ChatFrame_AddMessageEventFilter = function(event, fn)
     chatFilters[event][#chatFilters[event] + 1] = fn
 end
 
+local pendingTimers = {}
 _G.C_Timer = {
-    After = function(_, fn) fn() end,
+    After = function(delay, fn)
+        pendingTimers[#pendingTimers + 1] = { delay = delay, fn = fn }
+    end,
 }
+
+local function FlushTimers()
+    local list = pendingTimers
+    pendingTimers = {}
+    for i = 1, #list do
+        list[i].fn()
+    end
+end
+
+local mockInRaid = false
+local mockGroupCount = 0
+_G.IsInRaid = function() return mockInRaid end
+_G.IsInGroup = function() return mockGroupCount > 0 end
+_G.GetNumGroupMembers = function() return mockGroupCount end
 
 -- Minimal Frame & Event mock
 local createdFrames = {}
@@ -578,6 +595,16 @@ AssertEq(ns.House.GetMember(myHouse, "Marcus Bodock").relation, "Son", "Updated 
 Assert(ns.House.SetMemberRole("Liana Bodock", ns.House.ROLE.ELDER), "Patriarch promotes member to ELDER")
 AssertEq(ns.House.GetMember(myHouse, "Liana Bodock").role, "ELDER", "ELDER role persisted")
 
+-- Multiple co-founders (PATRIARCH) allowed; last remaining Patriarch protected
+local okDemoteLast, errDemoteLast = ns.House.SetMemberRole("Wolwexx Bodock", ns.House.ROLE.ELDER)
+AssertEq(okDemoteLast, false, "Cannot demote the last remaining Patriarch")
+AssertEq(errDemoteLast, "LAST_PATRIARCH", "Returns LAST_PATRIARCH")
+
+Assert(ns.House.SetMemberRole("Liana Bodock", ns.House.ROLE.PATRIARCH), "Can promote co-founder to PATRIARCH")
+AssertEq(ns.House.GetMember(myHouse, "Wolwexx Bodock").role, "PATRIARCH", "Original Patriarch remains PATRIARCH alongside co-founder")
+AssertEq(ns.House.GetMember(myHouse, "Liana Bodock").role, "PATRIARCH", "Co-founder now has PATRIARCH role")
+Assert(ns.House.SetMemberRole("Liana Bodock", ns.House.ROLE.ELDER), "Can demote extra Patriarch back to ELDER while another remains")
+
 -- Password challenge join flows (APPROVAL and AUTO)
 Assert(ns.House.SetHousePassword("myFamilyPass!", ns.House.JOIN_POLICY.PASSWORD_APPROVAL), "Sets House password with approval policy")
 local badReq = ns.House.BuildPasswordJoinRequest(myHouse.houseId, "wrongPass", "Dorian Bodock", "nonce123")
@@ -733,9 +760,215 @@ Assert(joinedChannels["FamBodockNew"] ~= nil, "Joined new House channel on switc
 AssertEq(channelPasswords["FamBodockNew"], "newpass42", "Applied new password to switched House channel")
 
 -- ============================================================
+-- 6. Phase 3 Functional Tests (Reputation, Tracker, Toast)
+-- ============================================================
+
+-- Test J: Opposite Faction PvP Ledger (Weekly / Monthly / All-Time + Dedup + Rate Cap)
+ns.Reputation.ResetRateLimits()
+local tNow = mockClock
+local tTwoDaysAgo = tNow - (2 * 86400)
+local tFifteenDaysAgo = tNow - (15 * 86400)
+
+-- Clear previous test events for clean ledger verification on a fresh surname "Vex"
+local okP1, idP1 = ns.Reputation.RecordPvPEvent({
+    ts = tTwoDaysAgo,
+    kind = "PVP_KILL_BY_ENEMY",
+    source = "local",
+    surname = "Vex",
+    killer = "Zara Vex",
+    victim = "Liana Bodock", -- verified member of our House -> againstMyHouse = true!
+    reporter = "Wolwexx Bodock",
+    tags = { "Ganker", "KoS" },
+})
+Assert(okP1 == true and idP1 ~= nil, "Records recent PvP kill by enemy")
+
+-- Same kill reported by another witness within 60s bucket -> deduplicated, witness merged
+local okDup, dupCode = ns.Reputation.RecordPvPEvent({
+    ts = tTwoDaysAgo + 25,
+    kind = "PVP_KILL_BY_ENEMY",
+    source = "peer",
+    surname = "Vex",
+    killer = "Zara Vex",
+    victim = "Liana Bodock",
+    reporter = "Marcus Bodock",
+    tags = { "Pack" },
+})
+AssertEq(okDup, false, "Duplicate witness kill rejected from double counting")
+AssertEq(dupCode, "DUPLICATE", "Returns DUPLICATE on same 60s kill bucket")
+
+-- Add a 15-day-old kill (counts in Monthly & All-Time, NOT Weekly)
+local okP2 = ns.Reputation.RecordPvPEvent({
+    ts = tFifteenDaysAgo,
+    kind = "PVP_KILL_BY_ENEMY",
+    source = "peer",
+    surname = "Vex",
+    killer = "Dax Vex",
+    victim = "Random Ally",
+    reporter = "Random Ally",
+})
+Assert(okP2 == true, "Records 15-day-old kill for monthly window test")
+
+-- Seed 5 compacted historical All-Time kills
+local vexFam = ns.DB.EnsureEnemyFamily("Vex")
+vexFam.allTime.killsAgainstFaction = 5
+vexFam.allTime.killsAgainstMyHouse = 2
+
+local vexLedger = ns.Reputation.GetEnemyLedger("Vex", tNow)
+Assert(vexLedger ~= nil, "GetEnemyLedger returns Vex ledger")
+AssertEq(vexLedger.weekly.killsAgainstFaction, 1, "Weekly counts only 2-day-old kill")
+AssertEq(vexLedger.weekly.killsAgainstMyHouse, 1, "Weekly detects victim is in my House")
+AssertEq(vexLedger.monthly.killsAgainstFaction, 2, "Monthly counts 2d + 15d kills")
+AssertEq(vexLedger.allTime.killsAgainstFaction, 7, "All-Time sums 5 compacted + 2 active kills")
+AssertEq(vexLedger.allTime.killsAgainstMyHouse, 3, "All-Time House kills sums 2 compacted + 1 active")
+AssertEq(vexLedger.uniqueReporters, 3, "Tracks 3 unique witnesses/reporters")
+Assert(vexLedger.score > 250, "Hostile kills and tags push enemy score above Neutral")
+
+-- Tagging an enemy family as Peaceful lowers score
+local okTagP = ns.Reputation.TagEnemyFamily("Zen", "Peaceful", "Wolwexx Bodock", tNow)
+Assert(okTagP == true, "TagEnemyFamily accepts Peaceful tag")
+local okTagP2 = ns.Reputation.TagEnemyFamily("Zen", "Peaceful", "Liana Bodock", tNow)
+local okTagP3 = ns.Reputation.TagEnemyFamily("Zen", "Peaceful", "Marcus Bodock", tNow)
+local okTagP4 = ns.Reputation.TagEnemyFamily("Zen", "Peaceful", "Dorian Bodock", tNow)
+Assert(okTagP2 and okTagP3 and okTagP4, "Multiple unique reporters tag Peaceful")
+local zenLedger = ns.Reputation.GetEnemyLedger("Zen", tNow)
+AssertEq(zenLedger.tier.id, "PEACEFUL", "Peaceful tags push family into PEACEFUL tier")
+
+-- Per-author rate cap (10 reports per 5 min for interactive/peer)
+ns.Reputation.ResetRateLimits()
+for i = 1, 10 do
+    local okR = ns.Reputation.RecordPvPEvent({
+        ts = tNow,
+        kind = "PVP_KILL_BY_ENEMY",
+        source = "peer",
+        surname = "Spammer",
+        killer = "Guy Spammer",
+        victim = "Victim" .. i .. " One",
+        reporter = "Flooder One",
+    })
+    Assert(okR == true, "Rate-cap allows report #" .. i)
+end
+local ok11, err11 = ns.Reputation.RecordPvPEvent({
+    ts = tNow,
+    kind = "PVP_KILL_BY_ENEMY",
+    source = "peer",
+    surname = "Spammer",
+    killer = "Guy Spammer",
+    victim = "Victim11 One",
+    reporter = "Flooder One",
+})
+AssertEq(ok11, false, "11th interactive report in 5min is rate-limited")
+AssertEq(err11, "RATE_LIMITED", "Returns RATE_LIMITED")
+
+-- External bulk ingestion (HeadHunter) bypasses interactive 10-per-5min cap
+local okBulk = FamilyLineAPI.IngestExternalPvPEvent("headhunter", {
+    ts = tNow,
+    kind = "PVP_KILL_BY_ENEMY",
+    surname = "Spammer",
+    killer = "Guy Spammer",
+    victim = "Victim99 One",
+    reporter = "Flooder One",
+})
+Assert(okBulk == true, "External HeadHunter ingestion bypasses interactive rate cap")
+
+-- Test K: Same-Faction Social Trust, Proof-of-Encounter Gate & 1-per-Author Anti-Brigading
+local okOwn, errOwn = ns.Reputation.RateSameFaction(myHouse.houseId, { sentiment = 1 })
+AssertEq(okOwn, false, "Cannot rate your own House")
+AssertEq(errOwn, "CANNOT_RATE_OWN_HOUSE", "Returns CANNOT_RATE_OWN_HOUSE")
+
+local okNoEnc, errNoEnc = ns.Reputation.RateSameFaction(otherHid, { sentiment = 1, tags = { "Helpful" } })
+AssertEq(okNoEnc, false, "Local rating blocked without recent proof-of-encounter")
+AssertEq(errNoEnc, "NO_RECENT_ENCOUNTER", "Returns NO_RECENT_ENCOUNTER")
+
+-- Encounter a member of otherHid via trade -> unlocks rating!
+Assert(ns.Tracker.OnTradeClosed("Other Bodock", tNow), "Trade records proof-of-encounter")
+Assert(ns.Tracker.HasRecentEncounter("Other Bodock", tNow), "HasRecentEncounter returns true within 72h")
+
+local okRate1 = ns.Reputation.RateSameFaction(otherHid, { sentiment = 1, tags = { "FairTrader", "Helpful" } }, nil, false, tNow)
+Assert(okRate1 == true, "Same-faction rating succeeds after proof-of-encounter")
+local sum1 = ns.Reputation.GetSameFactionSummary(otherHid)
+Assert(sum1.score > 200 and sum1.score < 500, "Single positive vote is confidence-damped (cannot jump to +1000)")
+AssertEq(sum1.tier.id, "TRUSTED", "Single positive vote yields TRUSTED tier")
+AssertEq(sum1.diplomacy, ns.House.DIPLOMACY.ALLIED, "Same-faction summary reflects ALLIED diplomacy")
+
+-- Same author rating again replaces previous rating (does NOT stack!)
+Assert(ns.Reputation.RateSameFaction(otherHid, { sentiment = -1, tags = { "Leaver" } }, nil, false, tNow), "Author can update their own rating")
+local sumReplaced = ns.Reputation.GetSameFactionSummary(otherHid)
+AssertEq(sumReplaced.uniqueAuthors, 1, "Updated rating replaces previous rating (still 1 author)")
+Assert(sumReplaced.score < 0, "Updated negative rating flips score negative")
+
+-- Multiple unique synced authors push consensus cleanly to HONORED
+ns.Reputation.RateSameFaction(otherHid, { sentiment = 1, tags = { "HelpedWPvP" } }, nil, false, tNow)
+for i = 1, 5 do
+    ns.Reputation.RateSameFaction(otherHid, { sentiment = 1, tags = { "HelpedWPvP" } }, "Ally" .. i .. " Test", true, tNow)
+end
+local sumMulti = ns.Reputation.GetSameFactionSummary(otherHid)
+AssertEq(sumMulti.uniqueAuthors, 6, "Tracks 6 unique rating authors")
+AssertEq(sumMulti.tier.id, "HONORED", "6 unanimous positive authors reach HONORED tier")
+
+-- Test L: CLEU-Free Tracker (Secret-Value safe, Hostile Buffer, Honor Kill, Death Suspect -> Toast)
+ns.Tracker.ClearHostileBuffer()
+AssertEq(ns.Tracker.ObserveUnit("secretTarget", "NAME_PLATE_UNIT_ADDED", tNow), nil, "Tracker ignores Secret Value target cleanly")
+
+-- Add a second high-level enemy to simulate a high-level Pack gank (level 60 vs 50)
+mockUnits.player.level = 50
+mockUnits.enemy2 = {
+    exists = true,
+    isPlayer = true,
+    first = "Vorn",
+    surname = "Frost",
+    guid = "Player-6798-0559D2D9",
+    class = "ROGUE",
+    level = 60,
+    faction = "Alliance",
+    guild = "Frost Guard",
+    isEnemy = true,
+    isFriend = false,
+    isPvP = true,
+    inCombat = true,
+}
+
+Assert(ns.Tracker.ObserveUnit("target", "PLAYER_TARGET_CHANGED", tNow) ~= nil, "Observes enemy target Kaelen Frost")
+Assert(ns.Tracker.ObserveUnit("enemy2", "NAME_PLATE_UNIT_ADDED", tNow) ~= nil, "Observes second hostile nameplate Vorn Frost")
+AssertEq(#ns.Tracker.GetRecentHostiles(tNow), 2, "Rolling 15s hostile buffer tracks both enemies")
+Assert(FamilyLineDB.enemyFamilies["frost"].members["kaelenfrost"] ~= nil, "Enemy character indexed under Frost family")
+
+-- Honor kill correlation (PVP_KILL_BY_US)
+local okKillUs = ns.Tracker.OnHonorOrPvPKill("Kaelen Frost dies, honorable kill Rank: Grunt", tNow + 1)
+Assert(okKillUs == true, "OnHonorOrPvPKill logs PVP_KILL_BY_US from honor text")
+
+-- Player death -> triggers PVP_DEATH_SUSPECTED -> Toast.Show -> 1-click Confirm("GANK")
+local suspectedCtx = ns.Tracker.OnPlayerDead(tNow + 2)
+Assert(suspectedCtx ~= nil, "OnPlayerDead correlates recent hostile suspect")
+AssertEq(suspectedCtx.isGanker, true, "Detects high-level gank (Lv58/60 vs Lv50 >= 6 gap)")
+AssertEq(suspectedCtx.isPack, true, "Detects Pack (2+ hostile suspects)")
+Assert(ns.Toast.GetCurrentContext() ~= nil, "PVP_DEATH_SUSPECTED automatically opens 1-click Toast")
+
+local okToastConfirm, toastEvId, toastRec = ns.Toast.Confirm("GANK")
+Assert(okToastConfirm == true and toastEvId ~= nil, "1-click Toast Confirm('GANK') records enemy kill")
+AssertEq(ns.Toast.GetCurrentContext(), nil, "Toast dismisses immediately after Confirm")
+local hasGankerTag, hasPackTag = false, false
+for _, tg in ipairs(toastRec.tags or {}) do
+    if tg == "Ganker" then hasGankerTag = true end
+    if tg == "Pack" then hasPackTag = true end
+end
+Assert(hasGankerTag and hasPackTag, "Toast auto-attaches Ganker and Pack tags on high-level pack gank")
+
+-- Test Toast auto-dismiss via timer
+ns.Toast.Show(suspectedCtx)
+Assert(ns.Toast.GetCurrentContext() ~= nil, "Toast re-shown for auto-dismiss test")
+FlushTimers()
+AssertEq(ns.Toast.GetCurrentContext(), nil, "Toast auto-dismisses when 8s timer fires")
+
+-- Restore player level & test Phase 3 slash commands
+mockUnits.player.level = 60
+printedLines = {}
+SlashCmdList["FAMILYLINE"]("rep Frost")
+Assert(#printedLines >= 1 and printedLines[1]:find("Frost Family") ~= nil, "/fl rep Frost prints enemy family ledger")
+
+-- ============================================================
 -- Summary
 -- ============================================================
-origPrint(string.format("FamilyLine Phase 1+2 Tests: %d passed, %d failed", passed, failed))
+origPrint(string.format("FamilyLine Phase 1-3 Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

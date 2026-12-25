@@ -17,6 +17,9 @@ function Bootstrap.PrintHelp()
     ns.Print(string.format(L.HELP_HEADER, ns.version))
     ns.Print(L.HELP_STATUS)
     ns.Print(L.HELP_HOUSE)
+    ns.Print(L.HELP_REP)
+    ns.Print(L.HELP_LOGKILL)
+    ns.Print(L.HELP_RATE)
     ns.Print(L.HELP_SOS)
     ns.Print(L.HELP_DEBUG)
     ns.Print(L.HELP_LANG)
@@ -221,6 +224,68 @@ function Bootstrap.HandleSlashCommand(rawMsg)
         Bootstrap.PrintStatus()
     elseif cmd == "house" then
         HandleHouseCommand(arg)
+    elseif cmd == "rep" then
+        local sur = (arg or ""):match("^(%S+)")
+        if not sur then
+            ns.Warn("Usage: /fl rep <Surname>")
+            return
+        end
+        local ledger = ns.Reputation.GetEnemyLedger(sur)
+        if not ledger then
+            ns.Print(string.format(L.REP_NOT_FOUND, sur))
+            return
+        end
+        ns.Print(string.format(
+            L.REP_SUMMARY,
+            ledger.surname,
+            ledger.score,
+            ledger.tier.label,
+            ledger.weekly.killsAgainstFaction,
+            ledger.monthly.killsAgainstFaction,
+            ledger.allTime.killsAgainstFaction,
+            ledger.allTime.deathsToFaction,
+            ledger.uniqueReporters
+        ))
+    elseif cmd == "logkill" then
+        local first, sur, tagArg = arg:match("^(%S+)%s+(%S+)%s*(%S*)$")
+        if not first or not sur then
+            ns.Warn("Usage: /fl logkill <FirstName Surname> [gank|kos|fair|pack]")
+            return
+        end
+        local tagMap = { gank = "Ganker", kos = "KoS", fair = "FairDuelist", pack = "Pack", camp = "CorpseCamper" }
+        local tags = {}
+        if tagArg ~= "" and tagMap[tagArg:lower()] then
+            tags[1] = tagMap[tagArg:lower()]
+        end
+        local ok, res = ns.Reputation.RecordPvPEvent({
+            kind = "PVP_KILL_BY_ENEMY",
+            source = "local",
+            surname = sur,
+            killer = first .. " " .. sur,
+            zone = ns.Api.GetZoneText(),
+            tags = tags,
+        })
+        if ok then
+            ns.Print(string.format(L.LOGKILL_OK, first .. " " .. sur, sur))
+        else
+            ns.Warn(string.format(L.LOGKILL_ERR, tostring(res)))
+        end
+    elseif cmd == "rate" then
+        local targetKey, sentStr, tagArg = arg:match("^(%S+)%s+(%S+)%s*(%S*)$")
+        local sentMap = { pos = 1, neu = 0, neg = -1 }
+        local sentiment = sentStr and sentMap[sentStr:lower()] or nil
+        if not targetKey or sentiment == nil then
+            ns.Warn("Usage: /fl rate <HouseId> <pos|neu|neg> [tag]")
+            return
+        end
+        local tags = (tagArg ~= "") and { tagArg } or {}
+        local ok, res = ns.Reputation.RateSameFaction(targetKey, { sentiment = sentiment, tags = tags })
+        if ok then
+            local sum = ns.Reputation.GetSameFactionSummary(targetKey)
+            ns.Print(string.format(L.RATE_OK, targetKey, sum.score, sum.tier.label))
+        else
+            ns.Warn(string.format(L.RATE_ERR, targetKey, tostring(res)))
+        end
     elseif cmd == "sos" then
         local ok, res = ns.ChatChannel.SendSOS()
         if ok then
@@ -281,6 +346,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_LOGIN" then
         ns.DB.CompactEvents()
         ns.ChatChannel.InstallFilter()
+        ns.Tracker.Enable()
+        ns.Toast.Init()
         if ns.House.GetMyHouse() then
             ns.ChatChannel.JoinHouseChannel()
         end

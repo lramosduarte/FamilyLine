@@ -19,6 +19,10 @@ Core\Database.lua
 Core\Crypto.lua
 Core\House.lua
 Core\ChatChannel.lua
+Core\Reputation.lua
+Core\Tracker.lua
 Core\ExtensionAPI.lua
+
+UI\Toast.lua
 
 Bootstrap.lua

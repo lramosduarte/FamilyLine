@@ -439,6 +439,18 @@ function House.SetMemberRelation(targetFullName, relation, relatedTo, actorFullN
     return true, mem
 end
 
+local function CountPatriarchs(house)
+    local n = 0
+    if house and house.members then
+        for _, m in pairs(house.members) do
+            if m.role == House.ROLE.PATRIARCH then
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
 function House.SetMemberRole(targetFullName, newRole, actorFullName)
     local house = House.GetMyHouse()
     if not house then return false, "NO_HOUSE" end
@@ -452,13 +464,14 @@ function House.SetMemberRole(targetFullName, newRole, actorFullName)
     local mem = compactKey and house.members[compactKey]
     if not mem then return false, "MEMBER_NOT_FOUND" end
 
-    local actor = GetActorIdentity(actorFullName)
-    if newRole == House.ROLE.PATRIARCH then
-        -- Transfer ownership: demote current Patriarch to Elder
-        if actor and house.members[actor.compactKey] then
-            house.members[actor.compactKey].role = House.ROLE.ELDER
+    -- Multiple co-founders (PATRIARCH) are allowed; never allow demoting the last remaining Patriarch.
+    if mem.role == House.ROLE.PATRIARCH and newRole ~= House.ROLE.PATRIARCH then
+        if CountPatriarchs(house) <= 1 then
+            return false, "LAST_PATRIARCH"
         end
     end
+
+    local actor = GetActorIdentity(actorFullName)
     mem.role = newRole
     BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
     ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
@@ -475,7 +488,12 @@ function House.RemoveMember(targetFullName, actorFullName)
     local mem = compactKey and house.members[compactKey]
     if not mem then return false, "MEMBER_NOT_FOUND" end
     if mem.role == House.ROLE.PATRIARCH then
-        return false, "CANNOT_REMOVE_PATRIARCH"
+        if not House.IsPatriarch(house, actorFullName) then
+            return false, "PATRIARCH_ONLY"
+        end
+        if CountPatriarchs(house) <= 1 then
+            return false, "LAST_PATRIARCH"
+        end
     end
     if mem.role == House.ROLE.ELDER and not House.IsPatriarch(house, actorFullName) then
         return false, "PATRIARCH_ONLY"

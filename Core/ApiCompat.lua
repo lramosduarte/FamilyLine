@@ -374,6 +374,27 @@ function Api.GetAreaInfo(areaId)
     return nil
 end
 
+function Api.IsInRaid()
+    if IsInRaid then
+        return IsInRaid() and true or false
+    end
+    return false
+end
+
+function Api.IsInGroup()
+    if IsInGroup then
+        return IsInGroup() and true or false
+    end
+    return false
+end
+
+function Api.GetNumGroupMembers()
+    if GetNumGroupMembers then
+        return GetNumGroupMembers() or 0
+    end
+    return 0
+end
+
 function Api.After(delaySeconds, callback)
     if C_Timer and C_Timer.After then
         C_Timer.After(delaySeconds, callback)
