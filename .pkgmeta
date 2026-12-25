@@ -1,0 +1,15 @@
+package-as: FamilyLine
+
+enable-nolib-creation: no
+
+ignore:
+  - .env
+  - .env.*
+  - .github
+  - .gitignore
+  - .pkgmeta
+  - AGENTS.md
+  - README.md
+  - CHANGELOG.md
+  - specs
+  - Tests

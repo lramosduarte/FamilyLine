@@ -1,0 +1,21 @@
+## Interface: 16001, 16002, 16003
+## Title: FamilyLine
+## Notes: Family Houses, verification, kinship relations, PvP & same-faction reputation, and P2P gossip sync for WoW: Forever.
+## Author: Leonardo
+## Version: @project-version@
+## X-License: MIT
+## OptionalDeps: QuestieDB, Questie, HeadHunter
+## AddonCompartmentFunc: FamilyLine_OnAddonCompartmentClick
+## SavedVariables: FamilyLineDB
+## SavedVariablesPerCharacter: FamilyLineCharDB
+
+Init.lua
+
+Locales\Locale.lua
+Locales\enUS.lua
+
+Core\ApiCompat.lua
+Core\Database.lua
+Core\ExtensionAPI.lua
+
+Bootstrap.lua
