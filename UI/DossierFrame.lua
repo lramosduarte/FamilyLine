@@ -40,8 +40,8 @@ function Dossier.BuildViewModel(ctx)
         local score = ledger and ledger.score or ns.Reputation.ENEMY_DEFAULT_SCORE
         local tier = ledger and ledger.tier or ns.Reputation.GetEnemyTier(score)
 
-        vm.title = ctx.surname .. " Family"
-        vm.subtitle = "Opposite Faction"
+        vm.title = string.format(ns.L.DOSSIER_FAMILY_FMT, ctx.surname)
+        vm.subtitle = ns.L.DOSSIER_OPPOSITE_FACTION
         vm.score = score
         vm.scoreMin = 0
         vm.scoreMax = 1000
@@ -82,7 +82,7 @@ function Dossier.BuildViewModel(ctx)
 
         if house then
             vm.title = house.displayName
-            vm.subtitle = string.format("%s | Verified", house.houseId)
+            vm.subtitle = string.format(ns.L.DOSSIER_VERIFIED_SUB, house.houseId)
             vm.diplomacy = ns.House.GetDiplomacy(house.houseId)
             local verifiedList = ns.House.GetVerifiedMembers(house.houseId)
             for i = 1, #verifiedList do
@@ -95,8 +95,8 @@ function Dossier.BuildViewModel(ctx)
                 }
             end
         else
-            vm.title = ctx.surname .. " (Unlinked)"
-            vm.subtitle = (state == ns.House.STATE.DENIED) and "Denied / Unaffiliated" or "Not verified in any House"
+            vm.title = string.format(ns.L.DOSSIER_UNLINKED_TITLE, ctx.surname)
+            vm.subtitle = (state == ns.House.STATE.DENIED) and ns.L.DOSSIER_DENIED_SUB or ns.L.DOSSIER_UNVERIFIED_SUB
             vm.diplomacy = ns.House.DIPLOMACY.NEUTRAL
         end
 
@@ -260,10 +260,11 @@ function Dossier.Refresh()
     local f = EnsureFrame()
     if not f then return vm end
 
+    local L = ns.L
     f.titleText:SetText(vm.title)
     local sub = vm.subtitle
     if vm.diplomacy and vm.diplomacy ~= "NEUTRAL" then
-        sub = sub .. " | Diplomacy: " .. vm.diplomacy
+        sub = sub .. string.format(L.DOSSIER_DIPLO_FMT, vm.diplomacy)
     end
     f.subText:SetText(sub)
 
@@ -281,7 +282,7 @@ function Dossier.Refresh()
     if f.repBar.SetStatusBarColor then
         f.repBar:SetStatusBarColor(r, g, b, 1)
     end
-    f.repBar.label:SetText(string.format("%s (%d) - %d sources", vm.tier.label, vm.score, vm.uniqueSources))
+    f.repBar.label:SetText(string.format(L.DOSSIER_SCORE_FMT, vm.tier.label, vm.score, vm.uniqueSources))
 
     -- Tags
     local tagParts = {}
@@ -289,23 +290,23 @@ function Dossier.Refresh()
         local t = vm.topTags[i]
         tagParts[#tagParts + 1] = string.format("[%s (%d)]", t.id, t.count)
     end
-    f.tagsText:SetText(#tagParts > 0 and ("Tags: " .. table.concat(tagParts, " ")) or "Tags: None yet")
+    f.tagsText:SetText(#tagParts > 0 and string.format(L.DOSSIER_TAGS_FMT, table.concat(tagParts, " ")) or L.DOSSIER_TAGS_NONE)
 
     -- Ledger / Members
     if vm.isEnemy then
         f.ledgerText:SetText(string.format(
-            "Kills (They killed us):   Weekly: %d (House: %d)  |  Monthly: %d  |  All-Time: %d\nOur Kills (We killed them): Weekly: %d  |  Monthly: %d  |  All-Time: %d",
+            L.DOSSIER_ENEMY_LEDGER_FMT,
             vm.weekly.killsAgainstFaction, vm.weekly.killsAgainstMyHouse, vm.monthly.killsAgainstFaction, vm.allTime.killsAgainstFaction,
             vm.weekly.deathsToFaction, vm.monthly.deathsToFaction, vm.allTime.deathsToFaction
         ))
     else
-        f.ledgerText:SetText("Same-Faction House / Social Profile")
+        f.ledgerText:SetText(L.DOSSIER_SAME_FACTION_HDR)
     end
 
     local lines = {}
-    lines[#lines + 1] = vm.isEnemy and "Observed Members:" or "Verified House Members:"
+    lines[#lines + 1] = vm.isEnemy and L.DOSSIER_OBSERVED_MEMBERS or L.DOSSIER_VERIFIED_MEMBERS
     if #vm.members == 0 then
-        lines[#lines + 1] = "  (None recorded yet)"
+        lines[#lines + 1] = L.DOSSIER_NO_MEMBERS
     else
         for i = 1, math.min(12, #vm.members) do
             local m = vm.members[i]
@@ -338,7 +339,7 @@ function Dossier.Refresh()
     -- Context-sensitive footer buttons
     f.ResetButtons()
     if vm.isEnemy then
-        BindAction(f.btn1, "Log Kill", function()
+        BindAction(f.btn1, L.DOSSIER_BTN_LOG_KILL, function()
             ns.Reputation.RecordPvPEvent({
                 kind = "PVP_KILL_BY_ENEMY",
                 source = "local",
@@ -348,7 +349,7 @@ function Dossier.Refresh()
             })
             Dossier.Refresh()
         end)
-        BindAction(f.btn2, "Log Gank", function()
+        BindAction(f.btn2, L.DOSSIER_BTN_LOG_GANK, function()
             ns.Reputation.RecordPvPEvent({
                 kind = "PVP_KILL_BY_ENEMY",
                 source = "local",
@@ -359,39 +360,39 @@ function Dossier.Refresh()
             })
             Dossier.Refresh()
         end)
-        BindAction(f.btn3, "Tag KoS", function()
+        BindAction(f.btn3, L.DOSSIER_BTN_TAG_KOS, function()
             ns.Reputation.TagEnemyFamily(vm.surname, "KoS")
             Dossier.Refresh()
         end)
-        BindAction(f.btn4, "Tag Peaceful", function()
+        BindAction(f.btn4, L.DOSSIER_BTN_TAG_PEACEFUL, function()
             ns.Reputation.TagEnemyFamily(vm.surname, "Peaceful")
             Dossier.Refresh()
         end)
     else
         local tKey = vm.targetKey
         if tKey then
-            BindAction(f.btn1, "Rate +", function()
+            BindAction(f.btn1, L.DOSSIER_BTN_RATE_POS, function()
                 local ok, err = ns.Reputation.RateSameFaction(tKey, {
                     sentiment = 1,
                     tags = { "Helpful" },
                     targetCharacterFullName = vm.fullName,
                 })
-                if not ok then ns.Warn("Rate failed: " .. tostring(err)) end
+                if not ok then ns.Warn(string.format(L.DOSSIER_ERR_RATE, tostring(err))) end
                 Dossier.Refresh()
             end)
-            BindAction(f.btn2, "Rate -", function()
+            BindAction(f.btn2, L.DOSSIER_BTN_RATE_NEG, function()
                 local ok, err = ns.Reputation.RateSameFaction(tKey, {
                     sentiment = -1,
                     tags = { "Griefer" },
                     targetCharacterFullName = vm.fullName,
                 })
-                if not ok then ns.Warn("Rate failed: " .. tostring(err)) end
+                if not ok then ns.Warn(string.format(L.DOSSIER_ERR_RATE, tostring(err))) end
                 Dossier.Refresh()
             end)
         end
         if vm.houseId and ns.House.GetMyHouse() and ns.House.IsLeader(ns.House.GetMyHouse()) and vm.houseId ~= ns.House.GetMyHouse().houseId then
             local nextDip = (vm.diplomacy == ns.House.DIPLOMACY.ALLIED) and ns.House.DIPLOMACY.NEUTRAL or ns.House.DIPLOMACY.ALLIED
-            BindAction(f.btn3, nextDip == "ALLIED" and "Set Allied" or "Clear Ally", function()
+            BindAction(f.btn3, nextDip == "ALLIED" and L.DOSSIER_BTN_SET_ALLIED or L.DOSSIER_BTN_CLEAR_ALLY, function()
                 ns.House.SetDiplomacy(vm.houseId, nextDip)
                 Dossier.Refresh()
             end)
@@ -399,7 +400,7 @@ function Dossier.Refresh()
         local myHouse = ns.House.GetMyHouse()
         if myHouse and ns.House.CanVerify(myHouse) and ns.Api.NormalizeSurnameKey(vm.surname) == ns.Api.NormalizeSurnameKey(myHouse.surname) then
             if vm.verificationState ~= ns.House.STATE.VERIFIED then
-                BindAction(f.btn4, "Verify Member", function()
+                BindAction(f.btn4, L.DOSSIER_BTN_VERIFY, function()
                     ns.House.VerifyMember(vm.fullName, {})
                     Dossier.Refresh()
                 end)

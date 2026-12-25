@@ -1,0 +1,11 @@
+## Interface: 16001, 16002, 16003
+## Title: FamilyLine — Locale (ptBR)
+## Notes: Brazilian Portuguese (ptBR) language pack for FamilyLine.
+## Notes-ptBR: Pacote de idioma Português (Brasil) para o addon FamilyLine.
+## Author: Leonardo
+## Version: @project-version@
+## X-License: MIT
+## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
+## Dependencies: FamilyLine
+
+ptBR.lua

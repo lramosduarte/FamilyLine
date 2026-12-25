@@ -14,15 +14,65 @@ local ENEMY_PAGE_SIZE = 13
 local cachedEnemyList = nil
 local allyFilter = "ALL"     -- "ALL" | "ALLIED" | "TRUSTED" | "RIVAL"
 local allySearch = ""
+local locBindings = {}
+local localeHooked = false
 
 local SORT_CYCLE = { "kills", "recent", "score", "wanted", "name" }
-local SORT_LABELS = {
-    kills = "Kills",
-    recent = "Recent",
-    score = "Score",
-    wanted = "WANTED",
-    name = "A-Z",
+local SORT_LOC_KEYS = {
+    kills = "ENEMIES_SORT_KILLS",
+    recent = "ENEMIES_SORT_RECENT",
+    score = "ENEMIES_SORT_SCORE",
+    wanted = "ENEMIES_SORT_WANTED",
+    name = "ENEMIES_SORT_NAME",
 }
+
+local function GetSortLabel(sortId)
+    local key = SORT_LOC_KEYS[sortId]
+    return key and ns.L[key] or sortId
+end
+
+local function BindLoc(widget, key)
+    if widget and key then
+        locBindings[#locBindings + 1] = { widget = widget, key = key }
+        if widget.SetText then
+            widget:SetText(ns.L[key])
+        end
+    end
+    return widget
+end
+
+local function GetLanguageDisplayLabel()
+    local pref = ns.Locale and ns.Locale.GetLanguagePreference and ns.Locale.GetLanguagePreference() or "AUTO"
+    if pref == "AUTO" then
+        return ns.L.LANG_AUTO
+    end
+    local regs = ns.GetRegisteredLocales and ns.GetRegisteredLocales() or {}
+    for i = 1, #regs do
+        if regs[i].code == pref then
+            return regs[i].name
+        end
+    end
+    return pref
+end
+
+function Ledger.CycleLanguage()
+    local options = { "AUTO" }
+    local regs = ns.GetRegisteredLocales and ns.GetRegisteredLocales() or {}
+    for i = 1, #regs do
+        options[#options + 1] = regs[i].code
+    end
+    local current = ns.Locale and ns.Locale.GetLanguagePreference and ns.Locale.GetLanguagePreference() or "AUTO"
+    local nextIdx = 1
+    for i = 1, #options do
+        if options[i] == current then
+            nextIdx = (i % #options) + 1
+            break
+        end
+    end
+    local chosen = options[nextIdx]
+    ns.SetLanguage(chosen)
+    return chosen
+end
 
 function Ledger.PaginateList(list, page, pageSize)
     list = list or {}
@@ -160,10 +210,10 @@ function Ledger.QuerySameFactionHouses(filterMode, searchQuery)
     return list
 end
 
-local function CreateLabeledInput(parent, label, x, y, width)
+local function CreateLabeledInput(parent, locKey, x, y, width)
     local lbl = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     lbl:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    lbl:SetText(label)
+    BindLoc(lbl, locKey)
 
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetSize(width, 20)
@@ -175,11 +225,13 @@ local function CreateLabeledInput(parent, label, x, y, width)
     return box, lbl
 end
 
-local function CreateButton(parent, label, x, y, w, h, onClick)
+local function CreateButton(parent, locKey, x, y, w, h, onClick)
     local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     btn:SetSize(w, h or 22)
     btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    btn:SetText(label)
+    if locKey then
+        BindLoc(btn, locKey)
+    end
     btn:SetScript("OnClick", onClick)
     return btn
 end
@@ -188,7 +240,7 @@ local function CreateRowPool(parent, startY, rowCount, rowHeight)
     local rows = {}
     for i = 1, rowCount do
         local row = CreateFrame("Button", nil, parent)
-        row:SetSize(576, rowHeight)
+        row:SetSize(616, rowHeight)
         row:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, startY - ((i - 1) * (rowHeight + 2)))
         local bg = row:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints(row)
@@ -219,16 +271,16 @@ local function BuildMyHousePanel(panel)
     local foundBox = CreateFrame("Frame", nil, panel)
     foundBox:SetAllPoints(panel)
     panel.foundBox = foundBox
-    foundBox.nameInput = CreateLabeledInput(foundBox, "House Display Name (optional):", 14, -38, 220)
-    foundBox.chanInput = CreateLabeledInput(foundBox, "Channel Name (optional):", 14, -84, 220)
-    foundBox.passInput = CreateLabeledInput(foundBox, "Channel Password (optional):", 260, -84, 180)
-    CreateButton(foundBox, "Found Family House", 14, -134, 160, 24, function()
+    foundBox.nameInput = CreateLabeledInput(foundBox, "HOUSE_LBL_DISPLAY_OPT", 14, -38, 220)
+    foundBox.chanInput = CreateLabeledInput(foundBox, "HOUSE_LBL_CHANNEL_OPT", 14, -84, 220)
+    foundBox.passInput = CreateLabeledInput(foundBox, "HOUSE_LBL_CHAN_PASS_OPT", 260, -84, 180)
+    foundBox.foundBtn = CreateButton(foundBox, "HOUSE_BTN_FOUND", 14, -134, 170, 24, function()
         local dn = foundBox.nameInput:GetText()
         local ch = foundBox.chanInput:GetText()
         local pw = foundBox.passInput:GetText()
         local h, err = ns.House.Found(dn ~= "" and dn or nil, ch ~= "" and ch or nil, pw ~= "" and pw or nil)
         if not h then
-            ns.Warn("Could not found House: " .. tostring(err))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_FOUND, tostring(err)))
             return
         end
         ns.ChatChannel.JoinHouseChannel()
@@ -238,35 +290,35 @@ local function BuildMyHousePanel(panel)
     -- Join existing House with password (flow B)
     local joinHdr = foundBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     joinHdr:SetPoint("TOPLEFT", foundBox, "TOPLEFT", 14, -176)
-    joinHdr:SetText("Or Join an Existing House (Password):")
-    foundBox.joinHouseIdInput = CreateLabeledInput(foundBox, "House ID (e.g. Bodock#AXM9):", 14, -198, 175)
-    foundBox.joinLeaderInput = CreateLabeledInput(foundBox, "Online Leader (First Surname):", 202, -198, 185)
-    foundBox.joinPwInput = CreateLabeledInput(foundBox, "House Password:", 400, -198, 140)
-    CreateButton(foundBox, "Request Join", 14, -248, 130, 22, function()
+    BindLoc(joinHdr, "HOUSE_JOIN_HDR")
+    foundBox.joinHouseIdInput = CreateLabeledInput(foundBox, "HOUSE_LBL_HOUSE_ID", 14, -198, 175)
+    foundBox.joinLeaderInput = CreateLabeledInput(foundBox, "HOUSE_LBL_ONLINE_LEADER", 202, -198, 185)
+    foundBox.joinPwInput = CreateLabeledInput(foundBox, "HOUSE_LBL_PASSWORD", 400, -198, 140)
+    foundBox.joinBtn = CreateButton(foundBox, "HOUSE_BTN_REQUEST_JOIN", 14, -248, 145, 22, function()
         local ok, err = ns.Sync.SendPasswordJoinRequest(
             foundBox.joinHouseIdInput:GetText(),
             foundBox.joinPwInput:GetText(),
             foundBox.joinLeaderInput:GetText()
         )
         if ok then
-            ns.Print("Password join request sent! Waiting for leader response...")
+            ns.Print(ns.L.HOUSE_JOIN_SENT)
         else
-            ns.Warn("Join request failed: " .. tostring(err))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_JOIN, tostring(err)))
         end
     end)
 
     -- Restore House Key Backup
     local restHdr = foundBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     restHdr:SetPoint("TOPLEFT", foundBox, "TOPLEFT", 14, -286)
-    restHdr:SetText("Restore Leader Key Backup:")
-    foundBox.restoreKeyInput = CreateLabeledInput(foundBox, "Backup String (FLK1;...#checksum):", 14, -308, 400)
-    CreateButton(foundBox, "Restore Key", 426, -323, 110, 22, function()
+    BindLoc(restHdr, "HOUSE_RESTORE_HDR")
+    foundBox.restoreKeyInput = CreateLabeledInput(foundBox, "HOUSE_LBL_BACKUP_STR", 14, -308, 400)
+    foundBox.restoreBtn = CreateButton(foundBox, "HOUSE_BTN_RESTORE_KEY", 426, -323, 120, 22, function()
         local ok, res = ns.House.ImportKeyBackup(foundBox.restoreKeyInput:GetText())
         if ok then
-            ns.Print("House key restored for " .. tostring(res) .. ".")
+            ns.Print(string.format(ns.L.HOUSE_RESTORE_OK, tostring(res)))
             Ledger.RefreshActiveTab()
         else
-            ns.Warn("Restore failed: " .. tostring(res))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_RESTORE, tostring(res)))
         end
     end)
 
@@ -276,21 +328,21 @@ local function BuildMyHousePanel(panel)
     panel.manageBox = manageBox
 
     -- Row 1: Rename + Channel/Password
-    manageBox.renameInput = CreateLabeledInput(manageBox, "House Display Name:", 14, -32, 165)
-    CreateButton(manageBox, "Rename", 186, -47, 72, 20, function()
+    manageBox.renameInput = CreateLabeledInput(manageBox, "HOUSE_LBL_DISPLAY", 14, -32, 165)
+    manageBox.renameBtn = CreateButton(manageBox, "HOUSE_BTN_RENAME", 186, -47, 78, 20, function()
         local ok, err = ns.House.Rename(manageBox.renameInput:GetText())
-        if not ok then ns.Warn("Rename failed: " .. tostring(err)) end
+        if not ok then ns.Warn(string.format(ns.L.HOUSE_ERR_RENAME, tostring(err))) end
         Ledger.RefreshActiveTab()
     end)
 
-    manageBox.chanInput = CreateLabeledInput(manageBox, "Channel Name:", 270, -32, 120)
-    manageBox.chanPassInput = CreateLabeledInput(manageBox, "Channel Pass:", 398, -32, 92)
-    CreateButton(manageBox, "Save", 498, -47, 56, 20, function()
+    manageBox.chanInput = CreateLabeledInput(manageBox, "HOUSE_LBL_CHANNEL", 274, -32, 120)
+    manageBox.chanPassInput = CreateLabeledInput(manageBox, "HOUSE_LBL_CHAN_PASS", 402, -32, 92)
+    manageBox.saveChanBtn = CreateButton(manageBox, "HOUSE_BTN_SAVE", 502, -47, 64, 20, function()
         local cn = manageBox.chanInput:GetText()
         local cp = manageBox.chanPassInput:GetText()
         local ok, oldC, newC = ns.House.SetChannelConfig(cn, cp ~= "" and cp or nil)
         if not ok then
-            ns.Warn("Channel update failed: " .. tostring(oldC))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_CHANNEL, tostring(oldC)))
             return
         end
         if oldC and oldC ~= "" and oldC:lower() ~= newC:lower() then
@@ -302,47 +354,49 @@ local function BuildMyHousePanel(panel)
     end)
 
     -- Row 2: Invite Password + Verify Policy + Backup Key + SOS
-    manageBox.joinPassInput = CreateLabeledInput(manageBox, "House Invite Password:", 14, -76, 125)
-    CreateButton(manageBox, "Approval", 146, -91, 74, 20, function()
+    manageBox.joinPassInput = CreateLabeledInput(manageBox, "HOUSE_LBL_INVITE_PASS", 14, -76, 125)
+    manageBox.approvalBtn = CreateButton(manageBox, "HOUSE_BTN_APPROVAL", 146, -91, 80, 20, function()
         local ok, err = ns.House.SetHousePassword(manageBox.joinPassInput:GetText(), ns.House.JOIN_POLICY.PASSWORD_APPROVAL)
-        if not ok then ns.Warn("Password failed: " .. tostring(err)) else ns.Print("Invite password set (Approval mode).") end
+        if not ok then ns.Warn(string.format(ns.L.HOUSE_ERR_PASS, tostring(err))) else ns.Print(ns.L.HOUSE_PASS_APPROVAL_OK) end
         Ledger.RefreshActiveTab()
     end)
-    CreateButton(manageBox, "Auto", 224, -91, 56, 20, function()
+    manageBox.autoBtn = CreateButton(manageBox, "HOUSE_BTN_AUTO", 230, -91, 56, 20, function()
         local ok, err = ns.House.SetHousePassword(manageBox.joinPassInput:GetText(), ns.House.JOIN_POLICY.PASSWORD_AUTO)
-        if not ok then ns.Warn("Password failed: " .. tostring(err)) else ns.Print("Invite password set (Auto mode).") end
+        if not ok then ns.Warn(string.format(ns.L.HOUSE_ERR_PASS, tostring(err))) else ns.Print(ns.L.HOUSE_PASS_AUTO_OK) end
         Ledger.RefreshActiveTab()
     end)
-    manageBox.policyBtn = CreateButton(manageBox, "Policy: Leaders", 286, -91, 118, 20, function()
+    manageBox.policyBtn = CreateButton(manageBox, nil, 292, -91, 132, 20, function()
         local h = ns.House.GetMyHouse()
         if not h then return end
         local nextPol = (h.verifyPolicy == ns.House.VERIFY_POLICY.LEADERS_ONLY)
             and ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER
             or ns.House.VERIFY_POLICY.LEADERS_ONLY
         local ok, err = ns.House.SetVerifyPolicy(nextPol)
-        if not ok then ns.Warn("Policy failed: " .. tostring(err)) end
+        if not ok then ns.Warn(string.format(ns.L.HOUSE_ERR_POLICY, tostring(err))) end
         Ledger.RefreshActiveTab()
     end)
-    CreateButton(manageBox, "Backup Key", 410, -91, 90, 20, function()
+    manageBox.policyBtn:SetText(ns.L.HOUSE_POLICY_LEADERS)
+
+    manageBox.backupBtn = CreateButton(manageBox, "HOUSE_BTN_BACKUP_KEY", 430, -91, 98, 20, function()
         local code, err = ns.House.ExportKeyBackup()
         if not code then
-            ns.Warn("Backup Key unavailable: " .. tostring(err))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_BACKUP, tostring(err)))
             return
         end
         manageBox.keyBackupInput:SetText(code)
         manageBox.keyBackupInput:Show()
         if manageBox.keyBackupInput.SetFocus then manageBox.keyBackupInput:SetFocus() end
         if manageBox.keyBackupInput.HighlightText then manageBox.keyBackupInput:HighlightText() end
-        ns.Print("House key backup shown — press Ctrl+C to copy and store safely.")
+        ns.Print(ns.L.HOUSE_BACKUP_SHOWN)
     end)
-    CreateButton(manageBox, "PvP SOS!", 506, -91, 80, 20, function()
+    manageBox.sosBtn = CreateButton(manageBox, "HOUSE_BTN_SOS", 534, -91, 84, 20, function()
         local ok, err = ns.ChatChannel.SendSOS()
-        if not ok then ns.Warn("SOS failed: " .. tostring(err)) end
+        if not ok then ns.Warn(string.format(ns.L.SOS_FAILED, tostring(err))) end
     end)
 
     -- Hidden-until-clicked copyable Backup Key box
     manageBox.keyBackupInput = CreateFrame("EditBox", nil, manageBox, "InputBoxTemplate")
-    manageBox.keyBackupInput:SetSize(572, 18)
+    manageBox.keyBackupInput:SetSize(602, 18)
     manageBox.keyBackupInput:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 18, -114)
     manageBox.keyBackupInput:SetAutoFocus(false)
     if manageBox.keyBackupInput.SetFontObject then manageBox.keyBackupInput:SetFontObject("ChatFontNormal") end
@@ -350,42 +404,42 @@ local function BuildMyHousePanel(panel)
     manageBox.keyBackupInput:Hide()
 
     -- Row 3: Verify / Invite Member + Kinship Relation
-    manageBox.verNameInput = CreateLabeledInput(manageBox, "Member (First Surname):", 14, -134, 155)
-    manageBox.verRelInput = CreateLabeledInput(manageBox, "Relation (Brother, Son...):", 178, -134, 130)
-    manageBox.verRelToInput = CreateLabeledInput(manageBox, "Related To (optional):", 316, -134, 130)
-    CreateButton(manageBox, "Verify", 454, -149, 64, 20, function()
+    manageBox.verNameInput = CreateLabeledInput(manageBox, "HOUSE_LBL_MEMBER", 14, -134, 155)
+    manageBox.verRelInput = CreateLabeledInput(manageBox, "HOUSE_LBL_RELATION", 178, -134, 130)
+    manageBox.verRelToInput = CreateLabeledInput(manageBox, "HOUSE_LBL_RELATED_TO", 316, -134, 130)
+    manageBox.verifyBtn = CreateButton(manageBox, "HOUSE_BTN_VERIFY", 454, -149, 76, 20, function()
         local ok, res = ns.House.VerifyMember(manageBox.verNameInput:GetText(), {
             relation = manageBox.verRelInput:GetText(),
             relatedTo = manageBox.verRelToInput:GetText(),
         })
         if not ok then
-            ns.Warn("Verify failed: " .. tostring(res))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_VERIFY, tostring(res)))
         else
-            ns.Print("Verified " .. res.fullName .. ".")
+            ns.Print(string.format(ns.L.HOUSE_VERIFY_OK, res.fullName))
             manageBox.verNameInput:SetText("")
         end
         Ledger.RefreshActiveTab()
     end)
-    CreateButton(manageBox, "Invite", 522, -149, 64, 20, function()
+    manageBox.inviteBtn = CreateButton(manageBox, "HOUSE_BTN_INVITE", 534, -149, 76, 20, function()
         local ok, res = ns.Sync.SendHouseInvite(manageBox.verNameInput:GetText(), {
             relation = manageBox.verRelInput:GetText(),
             relatedTo = manageBox.verRelToInput:GetText(),
         })
         if not ok then
-            ns.Warn("Invite failed: " .. tostring(res))
+            ns.Warn(string.format(ns.L.HOUSE_ERR_INVITE, tostring(res)))
         else
-            ns.Print("Sent live House invite to " .. res.targetFullName .. ".")
+            ns.Print(string.format(ns.L.HOUSE_INVITE_SENT, res.targetFullName))
             manageBox.verNameInput:SetText("")
         end
     end)
 
     -- Pending Requests banner (shown dynamically when password-join requests are waiting)
     manageBox.pendingBar = CreateFrame("Frame", nil, manageBox)
-    manageBox.pendingBar:SetSize(580, 22)
+    manageBox.pendingBar:SetSize(610, 22)
     manageBox.pendingBar:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 14, -174)
     manageBox.pendingText = manageBox.pendingBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     manageBox.pendingText:SetPoint("LEFT", manageBox.pendingBar, "LEFT", 0, 0)
-    manageBox.pendingApproveBtn = CreateButton(manageBox.pendingBar, "Approve", 422, 0, 74, 20, function()
+    manageBox.pendingApproveBtn = CreateButton(manageBox.pendingBar, "HOUSE_BTN_APPROVE", 446, 0, 78, 20, function()
         local reqs = ns.House.GetPendingRequests()
         if reqs[1] then
             local ok = ns.House.ApprovePendingRequest(reqs[1].fullName, {})
@@ -395,7 +449,7 @@ local function BuildMyHousePanel(panel)
             Ledger.RefreshActiveTab()
         end
     end)
-    manageBox.pendingRejectBtn = CreateButton(manageBox.pendingBar, "Reject", 500, 0, 68, 20, function()
+    manageBox.pendingRejectBtn = CreateButton(manageBox.pendingBar, "HOUSE_BTN_REJECT", 528, 0, 74, 20, function()
         local reqs = ns.House.GetPendingRequests()
         if reqs[1] then
             ns.House.RejectPendingRequest(reqs[1].fullName)
@@ -407,13 +461,14 @@ local function BuildMyHousePanel(panel)
     -- Roster list
     manageBox.rosterLabel = manageBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     manageBox.rosterLabel:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 14, -198)
-    manageBox.rosterLabel:SetText("Verified Members (click to inspect):")
+    BindLoc(manageBox.rosterLabel, "HOUSE_ROSTER_HDR")
     manageBox.rows = CreateRowPool(manageBox, -216, 8, 20)
 
     function panel.Refresh()
+        local L = ns.L
         local house = ns.House.GetMyHouse()
         if not house then
-            panel.headerText:SetText("You are not in a Family House yet.")
+            panel.headerText:SetText(L.HOUSE_NOT_IN_HOUSE)
             foundBox:Show()
             manageBox:Hide()
             return
@@ -423,7 +478,7 @@ local function BuildMyHousePanel(panel)
 
         local members = ns.House.GetVerifiedMembers(house.houseId)
         panel.headerText:SetText(string.format(
-            "%s (%s)  |  v%d  |  Members: %d  |  Join: %s",
+            L.HOUSE_HEADER_FMT,
             house.displayName, house.houseId, house.manifestVersion or 1, #members, house.joinPolicy
         ))
         manageBox.renameInput:SetText(house.displayName or "")
@@ -431,12 +486,12 @@ local function BuildMyHousePanel(panel)
         manageBox.chanInput:SetText(house.channelName or "")
         if manageBox.chanInput.SetCursorPosition then manageBox.chanInput:SetCursorPosition(0) end
         manageBox.policyBtn:SetText(
-            house.verifyPolicy == ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER and "Policy: Any Member" or "Policy: Leaders"
+            house.verifyPolicy == ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER and L.HOUSE_POLICY_ANY or L.HOUSE_POLICY_LEADERS
         )
 
         local reqs = ns.House.GetPendingRequests()
         if #reqs > 0 then
-            manageBox.pendingText:SetText(string.format("|cffffcc44Pending Request (%d):|r %s", #reqs, reqs[1].fullName))
+            manageBox.pendingText:SetText(string.format(L.HOUSE_PENDING_FMT, #reqs, reqs[1].fullName))
             manageBox.pendingBar:Show()
         else
             manageBox.pendingBar:Hide()
@@ -472,17 +527,17 @@ local function BuildEnemiesPanel(panel)
         panel.Refresh()
     end
 
-    panel.searchBox = CreateLabeledInput(panel, "Search Enemy Surname:", 14, -6, 150)
+    panel.searchBox = CreateLabeledInput(panel, "ENEMIES_SEARCH_LBL", 14, -6, 150)
     panel.searchBox:SetScript("OnTextChanged", function(self)
         enemySearch = self:GetText() or ""
         ResetAndRefresh()
     end)
 
-    CreateButton(panel, "Weekly", 174, -20, 62, 20, function() enemyPeriod = "weekly"; ResetAndRefresh() end)
-    CreateButton(panel, "Monthly", 240, -20, 64, 20, function() enemyPeriod = "monthly"; ResetAndRefresh() end)
-    CreateButton(panel, "All-Time", 308, -20, 64, 20, function() enemyPeriod = "allTime"; ResetAndRefresh() end)
+    CreateButton(panel, "ENEMIES_BTN_WEEKLY", 174, -20, 66, 20, function() enemyPeriod = "weekly"; ResetAndRefresh() end)
+    CreateButton(panel, "ENEMIES_BTN_MONTHLY", 244, -20, 66, 20, function() enemyPeriod = "monthly"; ResetAndRefresh() end)
+    CreateButton(panel, "ENEMIES_BTN_ALLTIME", 314, -20, 68, 20, function() enemyPeriod = "allTime"; ResetAndRefresh() end)
 
-    panel.sortBtn = CreateButton(panel, "Sort: Kills", 378, -20, 102, 20, function()
+    panel.sortBtn = CreateButton(panel, nil, 386, -20, 120, 20, function()
         local nextIdx = 1
         for i = 1, #SORT_CYCLE do
             if SORT_CYCLE[i] == enemySortBy then
@@ -494,7 +549,7 @@ local function BuildEnemiesPanel(panel)
         ResetAndRefresh()
     end)
 
-    panel.wantedBtn = CreateButton(panel, "WANTED: Off", 486, -20, 96, 20, function()
+    panel.wantedBtn = CreateButton(panel, nil, 512, -20, 114, 20, function()
         enemyWantedOnly = not enemyWantedOnly
         ResetAndRefresh()
     end)
@@ -502,7 +557,7 @@ local function BuildEnemiesPanel(panel)
     panel.rows = CreateRowPool(panel, -50, ENEMY_PAGE_SIZE, 21)
 
     -- Pagination footer bar
-    panel.prevBtn = CreateButton(panel, "< Prev", 14, -356, 74, 22, function()
+    panel.prevBtn = CreateButton(panel, "ENEMIES_BTN_PREV", 14, -356, 86, 22, function()
         if enemyPage > 1 then
             enemyPage = enemyPage - 1
             panel.RenderPageOnly()
@@ -510,10 +565,10 @@ local function BuildEnemiesPanel(panel)
     end)
     panel.pageText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.pageText:SetPoint("LEFT", panel.prevBtn, "RIGHT", 12, 0)
-    panel.pageText:SetSize(390, 20)
+    panel.pageText:SetSize(410, 20)
     panel.pageText:SetJustifyH("CENTER")
 
-    panel.nextBtn = CreateButton(panel, "Next >", 508, -356, 74, 22, function()
+    panel.nextBtn = CreateButton(panel, "ENEMIES_BTN_NEXT", 538, -356, 86, 22, function()
         if cachedEnemyList then
             local maxP = math.max(1, math.ceil(#cachedEnemyList / ENEMY_PAGE_SIZE))
             if enemyPage < maxP then
@@ -524,11 +579,15 @@ local function BuildEnemiesPanel(panel)
     end)
 
     function panel.RenderPageOnly()
+        local L = ns.L
         local pg = Ledger.PaginateList(cachedEnemyList or {}, enemyPage, ENEMY_PAGE_SIZE)
         enemyPage = pg.page
+        local periodLabel = (enemyPeriod == "monthly" and L.ENEMIES_BTN_MONTHLY)
+            or (enemyPeriod == "allTime" and L.ENEMIES_BTN_ALLTIME)
+            or L.ENEMIES_BTN_WEEKLY
         panel.pageText:SetText(string.format(
-            "Page %d / %d  (%d families | Window: %s | Sort: %s)",
-            pg.page, pg.totalPages, pg.totalItems, enemyPeriod, SORT_LABELS[enemySortBy] or enemySortBy
+            L.ENEMIES_PAGE_FMT,
+            pg.page, pg.totalPages, pg.totalItems, periodLabel, GetSortLabel(enemySortBy)
         ))
         if panel.prevBtn.SetEnabled then panel.prevBtn:SetEnabled(pg.page > 1) end
         if panel.nextBtn.SetEnabled then panel.nextBtn:SetEnabled(pg.page < pg.totalPages) end
@@ -540,7 +599,7 @@ local function BuildEnemiesPanel(panel)
                 local tagStr = item.topTag and (" [" .. item.topTag .. "]") or ""
                 local wantedStr = item.isWanted and " |cffff3333[WANTED]|r" or ""
                 row.text:SetText(string.format(
-                    "%s Family%s  |  |c%s%s (%d)|r  |  Kills: %d (House: %d)  |  Our Kills: %d%s",
+                    L.ENEMIES_ROW_FMT,
                     item.surname, wantedStr, item.tier.color, item.tier.label, item.score,
                     item.kills, item.houseKills, item.ourKills, tagStr
                 ))
@@ -555,10 +614,11 @@ local function BuildEnemiesPanel(panel)
     end
 
     function panel.Refresh()
+        local L = ns.L
         local hasHH = ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable()
         if panel.wantedBtn then
             if hasHH then
-                panel.wantedBtn:SetText(enemyWantedOnly and "|cffff4444WANTED: On|r" or "WANTED: Off")
+                panel.wantedBtn:SetText(enemyWantedOnly and L.ENEMIES_WANTED_ON or L.ENEMIES_WANTED_OFF)
                 panel.wantedBtn:Show()
             else
                 enemyWantedOnly = false
@@ -566,7 +626,7 @@ local function BuildEnemiesPanel(panel)
             end
         end
         if panel.sortBtn then
-            panel.sortBtn:SetText("Sort: " .. (SORT_LABELS[enemySortBy] or enemySortBy))
+            panel.sortBtn:SetText(string.format(L.ENEMIES_SORT_BTN_FMT, GetSortLabel(enemySortBy)))
         end
         cachedEnemyList = Ledger.QueryEnemyFamilies(enemyPeriod, enemySearch, enemyWantedOnly, enemySortBy)
         panel.RenderPageOnly()
@@ -574,16 +634,16 @@ local function BuildEnemiesPanel(panel)
 end
 
 local function BuildAlliesPanel(panel)
-    panel.searchBox = CreateLabeledInput(panel, "Search Same-Faction House:", 14, -8, 180)
+    panel.searchBox = CreateLabeledInput(panel, "ALLIES_SEARCH_LBL", 14, -8, 180)
     panel.searchBox:SetScript("OnTextChanged", function(self)
         allySearch = self:GetText() or ""
         panel.Refresh()
     end)
 
-    CreateButton(panel, "All", 214, -22, 60, 20, function() allyFilter = "ALL"; panel.Refresh() end)
-    CreateButton(panel, "Allied", 280, -22, 66, 20, function() allyFilter = "ALLIED"; panel.Refresh() end)
-    CreateButton(panel, "Trusted", 352, -22, 72, 20, function() allyFilter = "TRUSTED"; panel.Refresh() end)
-    CreateButton(panel, "Rival", 430, -22, 62, 20, function() allyFilter = "RIVAL"; panel.Refresh() end)
+    CreateButton(panel, "ALLIES_BTN_ALL", 214, -22, 66, 20, function() allyFilter = "ALL"; panel.Refresh() end)
+    CreateButton(panel, "ALLIES_BTN_ALLIED", 286, -22, 74, 20, function() allyFilter = "ALLIED"; panel.Refresh() end)
+    CreateButton(panel, "ALLIES_BTN_TRUSTED", 366, -22, 84, 20, function() allyFilter = "TRUSTED"; panel.Refresh() end)
+    CreateButton(panel, "ALLIES_BTN_RIVAL", 456, -22, 68, 20, function() allyFilter = "RIVAL"; panel.Refresh() end)
 
     panel.rows = CreateRowPool(panel, -54, 15, 21)
 
@@ -594,7 +654,7 @@ local function BuildAlliesPanel(panel)
             local item = list[i]
             if item then
                 row.text:SetText(string.format(
-                    "%s (%s)  |  [%s]  |  |c%s%s (%d)|r  |  Members: %d",
+                    ns.L.ALLIES_ROW_FMT,
                     item.displayName, item.houseId, item.diplomacy,
                     item.tier.color, item.tier.label, item.score, item.memberCount
                 ))
@@ -620,11 +680,6 @@ local function BuildQuestSyncPlaceholder(panel)
             ns.QuestSyncTab.RenderInto(panel)
             return
         end
-        local hasQdb = (type(_G.GetLibQuestieDB) == "function")
-        panel.infoText:SetText(string.format(
-            "Family Quest Sync (Phase 6)\n\nQuestieDB detected: %s\n\nWhen Phase 6 loads, this tab syncs active quests with verified members of your House and builds step-by-step prerequisite catch-up chains.",
-            hasQdb and "|cff33ff66YES (Contract v7 ready)|r" or "|cffffaa00NO (basic C_QuestLog mode)|r"
-        ))
     end
 end
 
@@ -634,24 +689,31 @@ local function BuildNetworkPanel(panel)
     panel.statsText:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -14, -12)
     panel.statsText:SetJustifyH("LEFT")
 
-    CreateButton(panel, "Sync Now", 14, -64, 100, 22, function()
+    panel.syncBtn = CreateButton(panel, "NET_BTN_SYNC", 14, -64, 114, 22, function()
         ns.Sync.TriggerManualSync()
         panel.Refresh()
     end)
-    CreateButton(panel, "Inspect Target", 122, -64, 114, 22, function()
+    panel.inspectBtn = CreateButton(panel, "NET_BTN_INSPECT", 136, -64, 126, 22, function()
         local vm, err = ns.DossierFrame.OpenForUnit("target")
         if not vm then
-            ns.Warn("Inspect Target: " .. tostring(err))
+            ns.Warn(string.format(ns.L.NET_ERR_INSPECT, tostring(err)))
         end
     end)
+    panel.langBtn = CreateButton(panel, nil, 270, -64, 210, 22, function()
+        Ledger.CycleLanguage()
+    end)
+    panel.langHint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    panel.langHint:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -90)
+    BindLoc(panel.langHint, "NET_LANG_HINT")
 
     panel.logText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    panel.logText:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -98)
+    panel.logText:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -112)
     panel.logText:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, 14)
     panel.logText:SetJustifyH("LEFT")
     panel.logText:SetJustifyV("TOP")
 
     function panel.Refresh()
+        local L = ns.L
         local counts = ns.DB.GetCounts()
         local qdb = (type(_G.GetLibQuestieDB) == "function") and "QuestieDB" or nil
         local hh = (type(_G.HeadHunter_DB) == "table") and "HeadHunter" or nil
@@ -659,20 +721,24 @@ local function BuildNetworkPanel(panel)
         if qdb then deps[#deps + 1] = qdb end
         if hh then deps[#deps + 1] = hh end
 
+        if panel.langBtn then
+            panel.langBtn:SetText(string.format(L.NET_LANG_BTN_FMT, GetLanguageDisplayLabel()))
+        end
+
         panel.statsText:SetText(string.format(
-            "Peers: %d  |  Sent: %d  |  Received: %d  |  Queued: %d\nHouses: %d  |  Enemy Families: %d  |  Events: %d  |  OptionalDeps: %s",
+            L.NET_STATS_FMT,
             ns.Sync.GetPeerCount(), ns.Sync.stats.sentPackets, ns.Sync.stats.receivedMessages, ns.Sync.GetQueueLength(),
             counts.houses, counts.enemyFamilies, counts.events,
-            #deps > 0 and table.concat(deps, ", ") or "none"
+            #deps > 0 and table.concat(deps, ", ") or L.NET_DEPS_NONE
         ))
 
         local log = ns.DB.GetAccountDB().debugLog or {}
         local recent = {}
-        local startIdx = math.max(1, #log - 14)
+        local startIdx = math.max(1, #log - 13)
         for i = #log, startIdx, -1 do
             recent[#recent + 1] = log[i]
         end
-        panel.logText:SetText("Recent Activity Log:\n" .. table.concat(recent, "\n"))
+        panel.logText:SetText(L.NET_LOG_HDR .. "\n" .. table.concat(recent, "\n"))
     end
 end
 
@@ -698,18 +764,13 @@ local function BuildSupportPanel(panel)
 
     local author = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     author:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
-    author:SetText("Created by Leonardo  |  github.com/lramosduarte/FamilyLine")
+    BindLoc(author, "SUPPORT_AUTHOR")
 
     local msg = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     msg:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -22)
     msg:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -20, -88)
     msg:SetJustifyH("LEFT")
-    msg:SetText(
-        "Enjoying FamilyLine?\n\n"
-        .. "If you would like to say thanks and support ongoing development, tips or a kind message via in-game Mail are always appreciated!\n\n"
-        .. "|cffffd100Server:|r WoW: Forever (PvP)\n"
-        .. "|cffffd100Character (in-game Mail):|r"
-    )
+    BindLoc(msg, "SUPPORT_BODY")
 
     local mailBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
     mailBox:SetSize(220, 22)
@@ -733,7 +794,7 @@ local function BuildSupportPanel(panel)
 
     local copyHint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     copyHint:SetPoint("LEFT", mailBox, "RIGHT", 10, 0)
-    copyHint:SetText("Click and press Ctrl+C to copy for Mail")
+    BindLoc(copyHint, "SUPPORT_COPY_HINT")
 
     function panel.Refresh()
         mailBox:SetText("Golddigger Tips")
@@ -801,13 +862,13 @@ local function EnsureFrame()
     f.tabButtons = {}
 
     local coreTabs = {
-        { id = "myhouse",   label = "My House",    builder = BuildMyHousePanel,         w = 84 },
-        { id = "enemies",   label = "Enemies",     builder = BuildEnemiesPanel,         w = 82 },
-        { id = "allies",    label = "Allies",      builder = BuildAlliesPanel,          w = 72 },
-        { id = "diagrams",  label = "Diagrams",    builder = BuildDiagramsPanel,        w = 86 },
-        { id = "questsync", label = "Quest Sync",  builder = BuildQuestSyncPlaceholder, w = 92 },
-        { id = "network",   label = "Network",     builder = BuildNetworkPanel,         w = 82 },
-        { id = "support",   label = "Support",     builder = BuildSupportPanel,         w = 78 },
+        { id = "myhouse",   locKey = "TAB_MY_HOUSE",   builder = BuildMyHousePanel,         w = 88 },
+        { id = "enemies",   locKey = "TAB_ENEMIES",    builder = BuildEnemiesPanel,         w = 82 },
+        { id = "allies",    locKey = "TAB_ALLIES",     builder = BuildAlliesPanel,          w = 74 },
+        { id = "diagrams",  locKey = "TAB_DIAGRAMS",   builder = BuildDiagramsPanel,        w = 86 },
+        { id = "questsync", locKey = "TAB_QUEST_SYNC", builder = BuildQuestSyncPlaceholder, w = 90 },
+        { id = "network",   locKey = "TAB_NETWORK",    builder = BuildNetworkPanel,         w = 76 },
+        { id = "support",   locKey = "TAB_SUPPORT",    builder = BuildSupportPanel,         w = 76 },
     }
 
     local xPos = 12
@@ -819,7 +880,7 @@ local function EnsureFrame()
         t.builder(p)
         f.panels[t.id] = p
 
-        local btn = CreateButton(f, t.label, xPos, -38, t.w, 22, function()
+        local btn = CreateButton(f, t.locKey, xPos, -38, t.w, 22, function()
             Ledger.SelectTab(t.id)
         end)
         f.tabButtons[t.id] = btn
@@ -844,18 +905,51 @@ local function EnsureFrame()
                     end
                 end
                 f.panels[et.id] = p
-                local btn = CreateButton(f, et.label, xPos, -38, 96, 22, function()
+                local btn = CreateButton(f, nil, xPos, -38, 96, 22, function()
                     Ledger.SelectTab(et.id)
                 end)
+                btn:SetText(et.label)
                 f.tabButtons[et.id] = btn
                 xPos = xPos + 100
             end
         end
     end
 
+    if not localeHooked then
+        localeHooked = true
+        ns.RegisterCallback("LOCALE_CHANGED", function()
+            Ledger.RefreshLocale()
+        end)
+    end
+
     f:Hide()
     frame = f
     return frame
+end
+
+function Ledger.RefreshLocale()
+    for i = 1, #locBindings do
+        local b = locBindings[i]
+        if b.widget and b.widget.SetText then
+            b.widget:SetText(ns.L[b.key])
+        end
+    end
+    if frame and frame.panels then
+        if frame.panels.network and frame.panels.network.langBtn then
+            frame.panels.network.langBtn:SetText(string.format(ns.L.NET_LANG_BTN_FMT, GetLanguageDisplayLabel()))
+        end
+        local activePanel = frame.panels[activeTabId]
+        if activePanel and activePanel.Refresh then
+            activePanel.Refresh()
+        end
+    end
+    if ns.DossierFrame and ns.DossierFrame.GetCurrentViewModel and ns.DossierFrame.GetCurrentViewModel() then
+        ns.DossierFrame.Refresh()
+    end
+end
+
+function Ledger.GetFrame()
+    return EnsureFrame()
 end
 
 function Ledger.SelectTab(tabId)

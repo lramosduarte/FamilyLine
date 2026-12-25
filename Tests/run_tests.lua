@@ -1562,6 +1562,143 @@ Assert(foundScaledEnemyEdge, "Enemy feud edge thickness scales cleanly within [1
 end
 
 -- ============================================================
+-- 12. Internationalization & FamilyLine_Locale_ptBR Parity Tests
+-- ============================================================
+do
+-- Enable full widget mock + UIParent for live UI RefreshLocale testing
+local origCreateFrame = _G.CreateFrame
+local origUIParent = _G.UIParent
+local function NewMockWidget()
+    local w = { _text = "", _shown = false, _scripts = {} }
+    local mt = {
+        __index = function(self, k)
+            if k == "SetText" then return function(_, t) self._text = t end
+            elseif k == "GetText" then return function() return self._text end
+            elseif k == "Show" then return function() self._shown = true end
+            elseif k == "Hide" then return function() self._shown = false end
+            elseif k == "IsShown" then return function() return self._shown end
+            elseif k == "SetScript" then return function(_, ev, fn) self._scripts[ev] = fn end
+            elseif k == "CreateFontString" or k == "CreateTexture" or k == "CreateLine" then
+                return function() return NewMockWidget() end
+            elseif k == "GetWidth" then return function() return 620 end
+            elseif k == "GetHeight" then return function() return 340 end
+            elseif k == "GetFrameLevel" then return function() return 10 end
+            elseif k == "SetSize" or k == "SetPoint" or k == "SetAllPoints" or k == "ClearAllPoints"
+                or k == "SetJustifyH" or k == "SetJustifyV" or k == "SetAutoFocus" or k == "SetFontObject"
+                or k == "SetTextColor" or k == "SetColorTexture" or k == "SetTexture" or k == "SetBackdrop"
+                or k == "SetBackdropColor" or k == "SetBackdropBorderColor" or k == "SetMovable"
+                or k == "EnableMouse" or k == "RegisterForDrag" or k == "SetFrameStrata"
+                or k == "SetFrameLevel" or k == "SetEnabled" or k == "SetCursorPosition"
+                or k == "SetMinMaxValues" or k == "SetValue" or k == "SetStatusBarTexture"
+                or k == "SetStatusBarColor" or k == "SetHeight" or k == "SetWidth"
+                or k == "SetThickness" or k == "SetStartPoint" or k == "SetEndPoint"
+                or k == "HighlightText" or k == "SetFocus" or k == "ClearFocus" then
+                return function() end
+            end
+            return nil
+        end,
+    }
+    return setmetatable(w, mt)
+end
+_G.CreateFrame = function() return NewMockWidget() end
+_G.UIParent = NewMockWidget()
+
+-- Check syntax & load satellite ptBR pack
+local ptPath = "FamilyLine_Locale_ptBR/ptBR.lua"
+local ptChunk, ptErr = loadfile(ptPath)
+Assert(ptChunk ~= nil, "FamilyLine_Locale_ptBR/ptBR.lua compiles cleanly: " .. tostring(ptErr))
+
+-- Verify unknown locale preference falls back cleanly to enUS
+FamilyLineAPI.SetLanguage("frFR")
+AssertEq(FamilyLineAPI.GetActiveLocale(), "enUS", "Unregistered locale preference falls back cleanly to enUS")
+
+-- Build main Ledger frame while in enUS so we verify live RefreshLocale
+FamilyLineAPI.SetLanguage("enUS")
+local ledgerF = ns.LedgerFrame.GetFrame()
+Assert(ledgerF ~= nil and ledgerF.tabButtons.myhouse ~= nil, "LedgerFrame builds tab buttons")
+AssertEq(ledgerF.tabButtons.myhouse._text, "My House", "Tab 'My House' starts in English")
+AssertEq(ledgerF.tabButtons.support._text, "Support", "Tab 'Support' starts in English")
+AssertEq(ledgerF.panels.network.syncBtn._text, "Sync Now", "Network Sync button starts in English")
+
+-- Load companion addon & activate ptBR -> refreshes entire UI live!
+ptChunk("FamilyLine_Locale_ptBR", {})
+FamilyLineAPI.SetLanguage("ptBR")
+AssertEq(FamilyLineAPI.GetActiveLocale(), "ptBR", "ptBR activates cleanly after loading FamilyLine_Locale_ptBR")
+Assert(#FamilyLineAPI.GetRegisteredLocales() >= 2, "At least two locales registered (enUS + ptBR)")
+AssertEq(ns.L.TAB_MY_HOUSE, "Minha Casa", "ns.L switches live to ptBR")
+AssertEq(ledgerF.tabButtons.myhouse._text, "Minha Casa", "RefreshLocale updates 'My House' tab live to 'Minha Casa'")
+AssertEq(ledgerF.tabButtons.support._text, "Apoiar", "RefreshLocale updates 'Support' tab live to 'Apoiar'")
+AssertEq(ledgerF.tabButtons.diagrams._text, "Diagramas", "RefreshLocale updates 'Diagrams' tab live to 'Diagramas'")
+AssertEq(ledgerF.panels.network.syncBtn._text, "Sincronizar", "RefreshLocale updates static buttons live to ptBR")
+
+-- Context menu & tooltip render in ptBR
+local ptMenuBtns = {}
+ns.ContextMenu.BuildMenuEntries("MENU_UNIT_ENEMY_PLAYER", {
+    CreateDivider = function() end,
+    CreateButton = function(_, label) ptMenuBtns[#ptMenuBtns + 1] = label end,
+}, { unit = "target" })
+AssertEq(ptMenuBtns[1], "Inspecionar Família", "Right-click context menu translates live to ptBR")
+
+-- CycleLanguage cycles AUTO -> enUS -> ptBR -> AUTO
+FamilyLineAPI.SetLanguage("AUTO")
+AssertEq(ns.LedgerFrame.CycleLanguage(), "enUS", "CycleLanguage advances AUTO -> enUS")
+AssertEq(ns.LedgerFrame.CycleLanguage(), "ptBR", "CycleLanguage advances enUS -> ptBR")
+AssertEq(ns.LedgerFrame.CycleLanguage(), "AUTO", "CycleLanguage wraps ptBR -> AUTO")
+
+-- Strict key & format placeholder (%s/%d) parity between enUS.lua and ptBR.lua
+local enTbl, ptTbl = nil, nil
+local origNsReg = ns.RegisterLocale
+ns.RegisterLocale = function(code, _, tbl)
+    if code == "enUS" then enTbl = tbl end
+end
+assert(loadfile("Locales/enUS.lua"))("FamilyLine", ns)
+ns.RegisterLocale = origNsReg
+
+local origApiReg = FamilyLineAPI.RegisterLocale
+FamilyLineAPI.RegisterLocale = function(code, _, tbl)
+    if code == "ptBR" then ptTbl = tbl end
+end
+assert(loadfile(ptPath))("FamilyLine_Locale_ptBR", {})
+FamilyLineAPI.RegisterLocale = origApiReg
+
+local function ExtractFormatSpecs(str)
+    local specs = {}
+    local cleaned = tostring(str):gsub("%%%%", "")
+    for spec in cleaned:gmatch("%%[sd]") do
+        specs[#specs + 1] = spec
+    end
+    return table.concat(specs, ",")
+end
+
+local missingCount, extraCount, mismatchCount = 0, 0, 0
+for k, enVal in pairs(enTbl) do
+    if ptTbl[k] == nil then
+        missingCount = missingCount + 1
+        origPrint("  [LOCALE MISSING in ptBR] " .. tostring(k))
+    elseif ExtractFormatSpecs(ptTbl[k]) ~= ExtractFormatSpecs(enVal) then
+        mismatchCount = mismatchCount + 1
+        origPrint("  [LOCALE FORMAT MISMATCH] " .. tostring(k) .. " en=" .. ExtractFormatSpecs(enVal) .. " pt=" .. ExtractFormatSpecs(ptTbl[k]))
+    end
+end
+for k in pairs(ptTbl) do
+    if enTbl[k] == nil then
+        extraCount = extraCount + 1
+        origPrint("  [LOCALE EXTRA in ptBR] " .. tostring(k))
+    end
+end
+AssertEq(missingCount, 0, "Zero missing keys in FamilyLine_Locale_ptBR/ptBR.lua")
+AssertEq(extraCount, 0, "Zero extra unused keys in FamilyLine_Locale_ptBR/ptBR.lua")
+AssertEq(mismatchCount, 0, "Zero format specifier (%s/%d) mismatches between enUS and ptBR")
+
+-- Restore enUS & original mocks cleanly
+FamilyLineAPI.SetLanguage("enUS")
+AssertEq(FamilyLineAPI.GetActiveLocale(), "enUS", "Active locale restored to enUS")
+AssertEq(ledgerF.tabButtons.myhouse._text, "My House", "Tab label restored to English")
+_G.CreateFrame = origCreateFrame
+_G.UIParent = origUIParent
+end
+
+-- ============================================================
 -- Summary
 -- ============================================================
 origPrint(string.format("FamilyLine Tests: %d passed, %d failed", passed, failed))

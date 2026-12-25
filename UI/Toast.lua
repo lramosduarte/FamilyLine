@@ -11,13 +11,14 @@ local frame = nil
 
 local function BuildPromptText(ctx)
     if not ctx or not ctx.primary then return "" end
+    local L = ns.L
     local p = ctx.primary
     local hints = {}
-    if ctx.isGanker then hints[#hints + 1] = "High-Lv Gank" end
-    if ctx.isPack then hints[#hints + 1] = "Pack (" .. tostring(#ctx.suspects) .. ")" end
+    if ctx.isGanker then hints[#hints + 1] = L.TOAST_HINT_GANK end
+    if ctx.isPack then hints[#hints + 1] = string.format(L.TOAST_HINT_PACK_FMT, #ctx.suspects) end
     local hintStr = (#hints > 0) and (" [" .. table.concat(hints, ", ") .. "]") or ""
     return string.format(
-        "Killed near %s (%s Family)%s. Log encounter?",
+        L.TOAST_PROMPT_FMT,
         tostring(p.fullName),
         tostring(p.surname or "Unknown"),
         hintStr
@@ -71,9 +72,9 @@ local function EnsureFrame()
         return btn
     end
 
-    f.btnFair = MakeBtn("Fair Fight", 14, "FAIR")
-    f.btnGank = MakeBtn("Gank / KoS", 129, "GANK")
-    f.btnIgnore = MakeBtn("Ignore", 244, "IGNORE")
+    f.btnFair = MakeBtn(ns.L.TOAST_BTN_FAIR, 14, "FAIR")
+    f.btnGank = MakeBtn(ns.L.TOAST_BTN_GANK, 129, "GANK")
+    f.btnIgnore = MakeBtn(ns.L.TOAST_BTN_IGNORE, 244, "IGNORE")
     f:Hide()
 
     frame = f
@@ -104,6 +105,9 @@ function Toast.Show(ctx)
     local f = EnsureFrame()
     if f and f.titleText and f.Show then
         f.titleText:SetText(text)
+        if f.btnFair then f.btnFair:SetText(ns.L.TOAST_BTN_FAIR) end
+        if f.btnGank then f.btnGank:SetText(ns.L.TOAST_BTN_GANK) end
+        if f.btnIgnore then f.btnIgnore:SetText(ns.L.TOAST_BTN_IGNORE) end
         f:Show()
     end
 

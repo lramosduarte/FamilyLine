@@ -6,6 +6,9 @@ manual-changelog:
   filename: CHANGELOG.md
   markup-type: markdown
 
+move-folders:
+  FamilyLine/FamilyLine_Locale_ptBR: FamilyLine_Locale_ptBR
+
 ignore:
   - .env
   - .env.*

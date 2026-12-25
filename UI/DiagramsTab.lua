@@ -55,13 +55,13 @@ function Diagrams.BuildFamilyTreeLayout(house, canvasW, canvasH)
     }
 
     if not house or not house.members then
-        layout.emptyReason = "Found or join a Family House in 'My House' to view your Family Tree."
+        layout.emptyReason = ns.L.DIAG_EMPTY_NO_HOUSE
         return layout
     end
 
     local members = ns.House.GetVerifiedMembers(house.houseId)
     if #members == 0 then
-        layout.emptyReason = "No verified members in your House yet."
+        layout.emptyReason = ns.L.DIAG_EMPTY_NO_MEMBERS
         return layout
     end
 
@@ -134,7 +134,7 @@ function Diagrams.BuildFamilyTreeLayout(house, canvasW, canvasH)
             local alts = altsByMain[m.compactKey] or {}
             local relLabel = m.relation or m.role
             if #alts > 0 then
-                relLabel = relLabel .. " (+" .. tostring(#alts) .. " Alt)"
+                relLabel = relLabel .. string.format(ns.L.DIAG_ALT_BADGE_FMT, #alts)
             end
 
             local border = { 0.35, 0.72, 0.95 }
@@ -238,8 +238,8 @@ function Diagrams.BuildDiplomacyGraphLayout(house, canvasW, canvasH, opts)
 
     -- Center Hub Node (Your House, or Your Surname if no House founded yet)
     local me = ns.Api.SafeUnitIdentity("player")
-    local centerTitle = (house and house.displayName) or (me and me.surname and (me.surname .. " (You)")) or "Your House"
-    local centerSub = (house and house.houseId) or "No House Founded"
+    local centerTitle = (house and house.displayName) or (me and me.surname and (me.surname .. " (You)")) or ns.L.DIAG_HUB_FALLBACK
+    local centerSub = (house and house.houseId) or ns.L.DIAG_HUB_NO_HOUSE
     local centerNode = {
         id = "center_hub",
         title = centerTitle,
@@ -286,7 +286,7 @@ function Diagrams.BuildDiplomacyGraphLayout(house, canvasW, canvasH, opts)
         local node = {
             id = "ally:" .. item.houseId,
             title = item.title,
-            subtitle = isAllied and "ALLIED House" or "RIVAL House",
+            subtitle = isAllied and ns.L.DIAG_SUB_ALLIED or ns.L.DIAG_SUB_RIVAL,
             houseId = item.houseId,
             surname = item.surname,
             diplomacy = item.status,
@@ -325,7 +325,7 @@ function Diagrams.BuildDiplomacyGraphLayout(house, canvasW, canvasH, opts)
         local wantedTag = e.isWanted and " [WANTED]" or ""
         local node = {
             id = "enemy:" .. e.surnameKey,
-            title = e.surname .. " Family" .. wantedTag,
+            title = string.format(ns.L.DOSSIER_FAMILY_FMT, e.surname) .. wantedTag,
             subtitle = string.format("%s (%d) | %s:%d", e.tier.label, e.score, periodUsed, e.kills or 0),
             surname = e.surname,
             surnameKey = e.surnameKey,
@@ -426,7 +426,7 @@ function Diagrams.RenderInto(panel)
         local treeBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
         treeBtn:SetSize(124, 22)
         treeBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -8)
-        treeBtn:SetText("Family Tree")
+        treeBtn:SetText(ns.L.DIAG_BTN_TREE)
         treeBtn:SetScript("OnClick", function()
             activeMode = "tree"
             Diagrams.RenderInto(panel)
@@ -436,7 +436,7 @@ function Diagrams.RenderInto(panel)
         local dipBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
         dipBtn:SetSize(148, 22)
         dipBtn:SetPoint("LEFT", treeBtn, "RIGHT", 6, 0)
-        dipBtn:SetText("Diplomacy & Feuds")
+        dipBtn:SetText(ns.L.DIAG_BTN_DIPLOMACY)
         dipBtn:SetScript("OnClick", function()
             activeMode = "diplomacy"
             Diagrams.RenderInto(panel)
@@ -446,10 +446,11 @@ function Diagrams.RenderInto(panel)
         local refBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
         refBtn:SetSize(74, 22)
         refBtn:SetPoint("LEFT", dipBtn, "RIGHT", 6, 0)
-        refBtn:SetText("Refresh")
+        refBtn:SetText(ns.L.DIAG_BTN_REFRESH)
         refBtn:SetScript("OnClick", function()
             Diagrams.RenderInto(panel)
         end)
+        panel.refBtn = refBtn
 
         panel.legendText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         panel.legendText:SetPoint("LEFT", refBtn, "RIGHT", 10, 0)
@@ -485,13 +486,17 @@ function Diagrams.RenderInto(panel)
         panel.emptyText:Hide()
     end
 
+    panel.treeBtn:SetText(ns.L.DIAG_BTN_TREE)
+    panel.dipBtn:SetText(ns.L.DIAG_BTN_DIPLOMACY)
+    if panel.refBtn then panel.refBtn:SetText(ns.L.DIAG_BTN_REFRESH) end
+
     if panel.treeBtn.SetEnabled then panel.treeBtn:SetEnabled(activeMode ~= "tree") end
     if panel.dipBtn.SetEnabled then panel.dipBtn:SetEnabled(activeMode ~= "diplomacy") end
 
     if activeMode == "tree" then
-        panel.legendText:SetText("|cffffd100Patriarch|r  |cff73d98cElder|r  |cff59b8f2Member|r  (Click node)")
+        panel.legendText:SetText(ns.L.DIAG_LEGEND_TREE)
     else
-        panel.legendText:SetText("|cff38d9f2Allied|r  |cffff8c33Rival|r  |cffff3333Enemy|r  (Click node)")
+        panel.legendText:SetText(ns.L.DIAG_LEGEND_DIPLOMACY)
     end
 
     -- Hide pooled widgets before redrawing
@@ -537,9 +542,9 @@ function Diagrams.RenderInto(panel)
                 GameTooltip:AddLine(n.subtitle, 0.85, 0.9, 1)
             end
             if n.alts and #n.alts > 0 then
-                GameTooltip:AddLine("Alts: " .. table.concat(n.alts, ", "), 0.65, 0.85, 0.65, true)
+                GameTooltip:AddLine(string.format(ns.L.DIAG_TOOLTIP_ALTS, table.concat(n.alts, ", ")), 0.65, 0.85, 0.65, true)
             end
-            GameTooltip:AddLine("Click to open Family Dossier", 0.6, 0.6, 0.6)
+            GameTooltip:AddLine(ns.L.DIAG_TOOLTIP_CLICK, 0.6, 0.6, 0.6)
             GameTooltip:Show()
         end)
         card:SetScript("OnLeave", function()

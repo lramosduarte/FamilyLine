@@ -153,7 +153,9 @@ Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations
 
 ## Localization & Extension API
 
-**FamilyLine** is English-first (`enUS`) by default. Optional companion language packs (`FamilyLine_Locale_<code >`) and third-party plugins integrate cleanly through the public **`FamilyLineAPI`** global without modifying core files.
+**FamilyLine** is English-first (`enUS`) by default and ships with an optional Brazilian Portuguese companion pack (**`FamilyLine_Locale_ptBR`**) bundled alongside the main addon. Enable it in the WoW AddOns list and switch languages live anytime via **`/fl` → Network → Language** or **`/fl lang ptBR`** (or **`/fl lang AUTO`**).
+
+Additional language packs (`FamilyLine_Locale_<code>`) and third-party plugins integrate cleanly through the public **`FamilyLineAPI`** global without modifying core files.
 
 ---
 
@@ -163,9 +165,9 @@ Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations
 luajit Tests/run_tests.lua
 ```
 
-Runs 350+ offline unit and protocol simulation tests covering pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, HeadHunter in-memory rollups, and QuestieDB prerequisite chain solving.
+Runs 400+ offline unit and protocol simulation tests covering pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, HeadHunter in-memory rollups, QuestieDB prerequisite chain solving, visual diagram layouts, and strict `enUS`/`ptBR` localization parity.
 
-See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the complete architecture and roadmap (including upcoming **Phase 7: Visual Family Tree & Diplomacy Diagrams**).
+See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the complete architecture and roadmap.
 
 ---
 

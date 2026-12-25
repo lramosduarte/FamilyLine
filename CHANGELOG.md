@@ -5,6 +5,10 @@ All notable changes to **FamilyLine** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Internationalization & Brazilian Portuguese Language Pack (`FamilyLine_Locale_ptBR`):**
+  - Externalized all core UI frames (`LedgerFrame`, `DossierFrame`, `DiagramsTab`, `QuestSyncTab`, `Tooltip`, `ContextMenu`, `Toast`, `InvitePopup`) into `Locales/enUS.lua` with instant live UI refresh (`LOCALE_CHANGED`).
+  - Added a one-click **Language** switcher button in `/fl` → `Network` (cycles `Auto (Client)` and all installed language packs).
+  - Shipped optional satellite companion addon **`FamilyLine_Locale_ptBR`** (packaged automatically alongside `FamilyLine` via `.pkgmeta` `move-folders`) with 100% key and format-placeholder parity verified by automated tests.
 - **Interactive Visual Diagrams (`/fl` → Diagrams — Phase 7):**
   - **Family Tree:** Generational kinship layout (`Grandparent` → `Father`/`Mother` → `Founder`/`Spouse`/`Brother`/`Sister` → `Son`/`Daughter`) with automatic `Alt` grouping onto main cards and clickable `CreateLine()` node graph.
   - **Diplomacy & Feuds Map:** Center Hub for your House connected to `Allied` (cyan), same-faction `Rival` (orange), and top hostile Enemy Families (red, scaled by weekly kills + HeadHunter `[WANTED]`).

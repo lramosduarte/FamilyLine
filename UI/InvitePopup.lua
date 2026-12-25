@@ -47,18 +47,20 @@ local function EnsureFrame()
     local acceptBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     acceptBtn:SetSize(120, 24)
     acceptBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 52, 12)
-    acceptBtn:SetText("Accept Invite")
+    acceptBtn:SetText(ns.L.INVITE_BTN_ACCEPT)
     acceptBtn:SetScript("OnClick", function()
         InvitePopup.Respond(true)
     end)
+    f.acceptBtn = acceptBtn
 
     local declineBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     declineBtn:SetSize(120, 24)
     declineBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -52, 12)
-    declineBtn:SetText("Decline")
+    declineBtn:SetText(ns.L.INVITE_BTN_DECLINE)
     declineBtn:SetScript("OnClick", function()
         InvitePopup.Respond(false)
     end)
+    f.declineBtn = declineBtn
 
     f:Hide()
     frame = f
@@ -80,14 +82,18 @@ function InvitePopup.Show(invite)
     if type(invite) ~= "table" or not invite.houseId then return false end
     currentInvite = invite
 
-    local relStr = invite.relation and (" as " .. invite.relation .. (invite.relatedTo and (" of " .. invite.relatedTo) or "")) or ""
-    local title = string.format("Family House Invite: %s", tostring(invite.houseDisplayName or invite.houseId))
-    local detail = string.format("%s invited you to join (%s)%s.", tostring(invite.inviter or "A leader"), tostring(invite.houseId), relStr)
+    local L = ns.L
+    local relBase = invite.relation and (invite.relation .. (invite.relatedTo and (" of " .. invite.relatedTo) or "")) or nil
+    local relStr = relBase and string.format(L.INVITE_AS_REL_FMT, relBase) or ""
+    local title = string.format(L.INVITE_TITLE_FMT, tostring(invite.houseDisplayName or invite.houseId))
+    local detail = string.format(L.INVITE_DETAIL_FMT, tostring(invite.inviter or "A leader"), tostring(invite.houseId), relStr)
 
     local f = EnsureFrame()
     if f then
         f.titleText:SetText(title)
         f.detailText:SetText(detail)
+        if f.acceptBtn then f.acceptBtn:SetText(L.INVITE_BTN_ACCEPT) end
+        if f.declineBtn then f.declineBtn:SetText(L.INVITE_BTN_DECLINE) end
         f:Show()
     end
     ns.Print(title .. " - " .. detail)
@@ -104,7 +110,7 @@ function InvitePopup.Respond(accepted)
     if ns.Sync and ns.Sync.SendInviteAccept then
         local ok, err = ns.Sync.SendInviteAccept(inv)
         if ok then
-            ns.Print("Accepted invite to " .. tostring(inv.houseDisplayName or inv.houseId) .. ". Waiting for House manifest...")
+            ns.Print(string.format(ns.L.INVITE_ACCEPTED_MSG, tostring(inv.houseDisplayName or inv.houseId)))
         end
         return ok, err
     end

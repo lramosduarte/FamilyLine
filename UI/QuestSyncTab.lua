@@ -21,27 +21,29 @@ function QuestSyncTab.RenderInto(panel)
         panel.qsHeader:SetJustifyH("LEFT")
 
         local syncBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-        syncBtn:SetSize(145, 22)
+        syncBtn:SetSize(150, 22)
         syncBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -34)
-        syncBtn:SetText("Broadcast My Quests")
+        syncBtn:SetText(ns.L.QS_BTN_BROADCAST)
         syncBtn:SetScript("OnClick", function()
             local ok, res = ns.QuestSync.BroadcastSnapshot(true)
             if ok then
-                ns.Print("Broadcasted active quests to online House members.")
+                ns.Print(ns.L.QS_BROADCAST_OK)
             else
-                ns.Warn("Quest broadcast skipped: " .. tostring(res))
+                ns.Warn(string.format(ns.L.QS_BROADCAST_SKIP, tostring(res)))
             end
             QuestSyncTab.RenderInto(panel)
         end)
+        panel.syncBtn = syncBtn
 
         local reqBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-        reqBtn:SetSize(130, 22)
+        reqBtn:SetSize(136, 22)
         reqBtn:SetPoint("LEFT", syncBtn, "RIGHT", 8, 0)
-        reqBtn:SetText("Request Family")
+        reqBtn:SetText(ns.L.QS_BTN_REQUEST)
         reqBtn:SetScript("OnClick", function()
             FamilyLineAPI.SendToHouse(ns.QuestSync.EXT_ID, "REQ", "1")
-            ns.Print("Requested active quests from online House members.")
+            ns.Print(ns.L.QS_REQUEST_SENT)
         end)
+        panel.reqBtn = reqBtn
 
         panel.memberBtns = {}
         for i = 1, 5 do
@@ -58,6 +60,10 @@ function QuestSyncTab.RenderInto(panel)
         panel.qsBody:SetJustifyH("LEFT")
         panel.qsBody:SetJustifyV("TOP")
     end
+
+    local L = ns.L
+    if panel.syncBtn then panel.syncBtn:SetText(L.QS_BTN_BROADCAST) end
+    if panel.reqBtn then panel.reqBtn:SetText(L.QS_BTN_REQUEST) end
 
     local hasQdb = ns.QuestieAdapter and ns.QuestieAdapter.IsAvailable()
     local snaps = ns.QuestSync.GetMemberSnapshots()
@@ -79,19 +85,16 @@ function QuestSyncTab.RenderInto(panel)
     end
 
     panel.qsHeader:SetText(string.format(
-        "Family Quest Sync  |  QuestieDB: %s  |  Synced Members: %d",
-        hasQdb and "|cff33ff66Active (v7)|r" or "|cffffaa00Not Installed (Basic Mode)|r",
+        L.QS_HEADER_FMT,
+        hasQdb and L.QS_QDB_ACTIVE or L.QS_QDB_MISSING,
         #snaps
     ))
 
     if #snaps == 0 then
-        panel.qsBody:SetText(
-            "No family member quest snapshots received yet.\n\n"
-            .. "Click 'Broadcast My Quests' or 'Request Family' when verified members of your House are online.\n"
-            .. (hasQdb
-                and "QuestieDB is active: prerequisite catch-up chains will be calculated automatically."
-                or "Tip: Install QuestieDB (Forever) to automatically solve prerequisite catch-up chains.")
-        )
+        panel.qsBody:SetText(string.format(
+            L.QS_EMPTY_BODY,
+            hasQdb and L.QS_EMPTY_QDB_ON or L.QS_EMPTY_QDB_OFF
+        ))
         return
     end
 
@@ -106,38 +109,38 @@ function QuestSyncTab.RenderInto(panel)
 
     local lines = {}
     lines[#lines + 1] = string.format(
-        "Comparing with: %s  |  Synced: %d  |  Ready: %d  |  Needs Catch-Up: %d  |  Done: %d",
+        L.QS_COMPARE_FMT,
         plan.friendName, #plan.synced, #plan.ready, #plan.needsPrereqs, #plan.completed
     )
     lines[#lines + 1] = ""
 
     if #plan.combinedSteps > 0 then
-        lines[#lines + 1] = "|cffffd100Ordered Catch-Up Checklist:|r"
+        lines[#lines + 1] = L.QS_CHECKLIST_HDR
         for i = 1, math.min(12, #plan.combinedSteps) do
             local st = plan.combinedSteps[i]
-            local statusTag = st.inLog and "|cff33ccff[In Log]|r" or "|cff33ff66[Pick Up]|r"
+            local statusTag = st.inLog and L.QS_TAG_IN_LOG or L.QS_TAG_PICKUP
             local where = ""
-            if st.starterNpcName then where = " from " .. st.starterNpcName end
+            if st.starterNpcName then where = string.format(L.QS_FROM_NPC, st.starterNpcName) end
             if st.zoneName then where = where .. " (" .. st.zoneName .. ")" end
-            local targetMark = st.isTarget and " |cffffcc44<Friend Active>|r" or ""
+            local targetMark = st.isTarget and L.QS_FRIEND_ACTIVE or ""
             lines[#lines + 1] = string.format("  %d. %s %s%s%s", i, statusTag, st.name, where, targetMark)
         end
     elseif #plan.synced > 0 then
-        lines[#lines + 1] = "|cff33ff66You are fully synced with " .. plan.friendName .. "!|r"
+        lines[#lines + 1] = string.format(L.QS_FULLY_SYNCED_FMT, plan.friendName)
     end
 
     if #plan.synced > 0 then
         lines[#lines + 1] = ""
-        lines[#lines + 1] = "|cff33ccffCurrently Synced Quests:|r"
+        lines[#lines + 1] = L.QS_SYNCED_HDR
         for i = 1, math.min(6, #plan.synced) do
             local s = plan.synced[i]
-            lines[#lines + 1] = string.format("  - %s (Friend: %s | You: %s)", s.name, s.friendProgress, s.myProgress)
+            lines[#lines + 1] = string.format(L.QS_SYNCED_ROW_FMT, s.name, s.friendProgress, s.myProgress)
         end
     end
 
     if #plan.ineligible > 0 then
         lines[#lines + 1] = ""
-        lines[#lines + 1] = "|cffff6666Ineligible Quests:|r"
+        lines[#lines + 1] = L.QS_INELIGIBLE_HDR
         for i = 1, math.min(4, #plan.ineligible) do
             local x = plan.ineligible[i]
             lines[#lines + 1] = string.format("  - %s (%s)", x.name, x.reason)

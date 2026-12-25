@@ -35,7 +35,7 @@ function Tooltip.BuildLines(ident)
         end
 
         local header = string.format(
-            "%s Family - %s%s",
+            ns.L.TIP_ENEMY_HEADER_FMT,
             ident.surname,
             ColorText(tier.color, tier.label),
             wantedBadge
@@ -45,9 +45,9 @@ function Tooltip.BuildLines(ident)
         local wkKills = (ledger and ledger.weekly and ledger.weekly.killsAgainstFaction) or 0
         if wkKills > 0 then
             local wkHouse = (ledger.weekly.killsAgainstMyHouse) or 0
-            local wkLine = string.format("Weekly kills: %d", wkKills)
+            local wkLine = string.format(ns.L.TIP_WEEKLY_KILLS_FMT, wkKills)
             if wkHouse > 0 then
-                wkLine = wkLine .. string.format(" (My House: %d)", wkHouse)
+                wkLine = wkLine .. string.format(ns.L.TIP_WEEKLY_HOUSE_FMT, wkHouse)
             end
             lines[#lines + 1] = { left = wkLine, r = 1.0, g = 0.55, b = 0.45 }
         end
@@ -57,11 +57,11 @@ function Tooltip.BuildLines(ident)
             local house = ns.House.GetHouse(houseId)
             local houseLabel = (house and house.displayName) or ("House " .. ident.surname)
             local diplo = ns.House.GetDiplomacy(houseId)
-            local badge = ColorText("ff33ff66", "[Verified]")
+            local badge = ColorText("ff33ff66", ns.L.TIP_VERIFIED)
             if diplo == ns.House.DIPLOMACY.ALLIED then
-                badge = ColorText("ff33ccff", "[Verified - Allied]")
+                badge = ColorText("ff33ccff", ns.L.TIP_VERIFIED_ALLIED)
             elseif diplo == ns.House.DIPLOMACY.RIVAL then
-                badge = ColorText("ffff5555", "[Verified - Rival]")
+                badge = ColorText("ffff5555", ns.L.TIP_VERIFIED_RIVAL)
             end
 
             local repSum = ns.Reputation and ns.Reputation.GetSameFactionSummary(houseId)
@@ -81,12 +81,12 @@ function Tooltip.BuildLines(ident)
             end
         elseif state == ns.House.STATE.DENIED then
             lines[#lines + 1] = {
-                left = string.format("Surname: %s %s", ident.surname, ColorText("ffff4444", "[Denied]")),
+                left = string.format(ns.L.TIP_SURNAME_DENIED_FMT, ident.surname, ColorText("ffff4444", ns.L.TIP_DENIED)),
                 r = 0.9, g = 0.5, b = 0.5,
             }
         elseif settings.showUnverifiedTooltip ~= false then
             lines[#lines + 1] = {
-                left = string.format("Surname: %s (Unverified)", ident.surname),
+                left = string.format(ns.L.TIP_SURNAME_UNVERIFIED_FMT, ident.surname),
                 r = 0.65, g = 0.65, b = 0.65,
             }
         end

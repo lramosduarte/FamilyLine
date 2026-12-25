@@ -67,7 +67,7 @@ function ContextMenu.BuildMenuEntries(tag, rootDescription, contextData)
     if rootDescription.CreateDivider then
         rootDescription:CreateDivider()
     end
-    rootDescription:CreateButton("Inspect Family", function()
+    rootDescription:CreateButton(ns.L.CTX_INSPECT_FAMILY, function()
         if ns.DossierFrame and ns.DossierFrame.OpenForContext then
             ns.DossierFrame.OpenForContext(ctx)
         end
