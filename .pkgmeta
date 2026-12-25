@@ -2,6 +2,10 @@ package-as: FamilyLine
 
 enable-nolib-creation: no
 
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
 ignore:
   - .env
   - .env.*
@@ -9,7 +13,8 @@ ignore:
   - .gitignore
   - .pkgmeta
   - AGENTS.md
-  - README.md
   - CHANGELOG.md
+  - README.md
+  - screenshots
   - specs
   - Tests

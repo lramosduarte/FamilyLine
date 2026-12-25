@@ -169,6 +169,8 @@ local function CreateLabeledInput(parent, label, x, y, width)
     box:SetSize(width, 20)
     box:SetPoint("TOPLEFT", lbl, "BOTTOMLEFT", 4, -4)
     box:SetAutoFocus(false)
+    if box.SetFontObject then box:SetFontObject("ChatFontNormal") end
+    if box.SetTextColor then box:SetTextColor(1, 1, 1, 1) end
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     return box, lbl
 end
@@ -332,7 +334,9 @@ local function BuildMyHousePanel(panel)
             house.displayName, house.houseId, house.manifestVersion or 1, #members, house.joinPolicy
         ))
         manageBox.renameInput:SetText(house.displayName or "")
+        if manageBox.renameInput.SetCursorPosition then manageBox.renameInput:SetCursorPosition(0) end
         manageBox.chanInput:SetText(house.channelName or "")
+        if manageBox.chanInput.SetCursorPosition then manageBox.chanInput:SetCursorPosition(0) end
         manageBox.policyBtn:SetText(
             house.verifyPolicy == ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER and "Policy: Any Member" or "Policy: Leaders"
         )
@@ -593,11 +597,17 @@ local function EnsureFrame()
     end
     if f.SetBackdrop then
         f:SetBackdrop({
-            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+            bgFile = "Interface\\Buttons\\WHITE8x8",
             edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-            tile = true, tileSize = 16, edgeSize = 16,
-            insets = { left = 5, right = 5, top = 5, bottom = 5 },
+            tile = false, edgeSize = 16,
+            insets = { left = 4, right = 4, top = 4, bottom = 4 },
         })
+        if f.SetBackdropColor then
+            f:SetBackdropColor(0.05, 0.06, 0.09, 0.95)
+        end
+        if f.SetBackdropBorderColor then
+            f:SetBackdropBorderColor(0.65, 0.58, 0.38, 0.95)
+        end
     end
     if UISpecialFrames then
         table.insert(UISpecialFrames, "FamilyLineLedgerFrame")
@@ -678,11 +688,14 @@ function Ledger.SelectTab(tabId)
     local f = EnsureFrame()
     if not f then return end
     for id, p in pairs(f.panels) do
+        local btn = f.tabButtons and f.tabButtons[id]
         if id == activeTabId then
             p:Show()
             if p.Refresh then p.Refresh() end
+            if btn and btn.SetEnabled then btn:SetEnabled(false) end
         else
             p:Hide()
+            if btn and btn.SetEnabled then btn:SetEnabled(true) end
         end
     end
 end

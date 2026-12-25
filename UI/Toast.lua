@@ -41,11 +41,17 @@ local function EnsureFrame()
     f:SetFrameStrata("DIALOG")
     if f.SetBackdrop then
         f:SetBackdrop({
-            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+            bgFile = "Interface\\Buttons\\WHITE8x8",
             edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-            tile = true, tileSize = 16, edgeSize = 16,
+            tile = false, edgeSize = 14,
             insets = { left = 4, right = 4, top = 4, bottom = 4 },
         })
+        if f.SetBackdropColor then
+            f:SetBackdropColor(0.08, 0.05, 0.06, 0.95)
+        end
+        if f.SetBackdropBorderColor then
+            f:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        end
     end
 
     local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")

@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to **FamilyLine** are documented in this file.
+
+## [0.1.0] - 2026-12-25
+
+### Added
+- **Separate Family Houses & Verification:** Found independent Houses per surname (`<Surname>#XXXX`) with co-founders (`PATRIARCH`), `ELDER`, and `MEMBER` roles, configurable verification policy (`LEADERS_ONLY` / `ANY_VERIFIED_MEMBER`), kinship relations (`Father`, `Mother`, `Brother`, `Sister`, `Son`, `Daughter`, `Spouse`, `Cousin`, `Uncle`, `Aunt`, `Grandparent`, `Alt`), optional invite password challenge (pure-Lua SHA-256/HMAC), signed manifests, and impostor suppression (`DENIED`).
+- **Native Family Chat Channel & PvP SOS:** Auto-join custom House channel with automatic chat-frame subscription, leader password restore on login, `[Patriarch]`/`[Elder]`/`[Verified]` chat badges, `/fc <message>` shortcut, and `/fl sos` alerts with zone & coordinates (relayed to Allied Houses).
+- **Dual-Axis Family Reputation:**
+  - *Opposite Faction (PvP):* Aggression bar (`0..1000`, `Peaceful` -> `Nemesis`), qualitative tags (`KoS`, `Ganker`, `CorpseCamper`, `Pack`, `FairDuelist`, `Peaceful`), and **Weekly / Monthly / All-Time** kill ledgers (Faction + My House).
+  - *Same Faction (Social & Diplomacy):* Trust bar (`-1000..+1000`, `Infamous` -> `Revered`), 1 active rating per author, 72h proof-of-encounter anti-brigading gate, and House Diplomacy (`ALLIED` / `NEUTRAL` / `RIVAL`).
+- **CLEU-Free Tracker & 1-Click PvP Toast:** 12.0/Forever-safe passive unit scanner (Secret-Value guarded), honor/kill & death correlation, and 8s auto-dismissing post-death confirmation toast.
+- **Continuous 3-Ring P2P Mesh Sync:** Chunked Adler-32 protocol (`FamLn1`) over `WHISPER`, `GUILD`, `PARTY`, and `RAID` with combat/lockdown/throttle backoff and rolling peer gossip (never uses blocked `"CHANNEL"` addon messages).
+- **UI Layer:** Minimal unit tooltip (`TooltipDataProcessor`), taint-safe right-click **"Inspect Family"** menu (`Menu.ModifyMenu`, works on hostile players), Inspect-style **Family Dossier**, and 5-tab **Main Ledger** (`/fl`) with Enemy Families pagination and 5 sort modes (`Kills`, `Recent`, `Score`, `WANTED`, `A-Z`).
+- **Built-in Auto-Detected Integrations (`OptionalDeps`):**
+  - **HeadHunter - Wanted: Dead or Alive:** Zero-duplication in-memory read-only rollup of outlaw ranks, `Bully`/`Pack` badges, active bounties, `[WANTED]` tooltip badges, `WANTED Only` filter, and Dossier intel.
+  - **Questie / QuestieDB (Contract v7):** House-scoped active quest sync and recursive prerequisite catch-up chain solver (`preQuestSingle` OR shortest-branch, `preQuestGroup` AND, cycle guard, level/race/class checks, NPC & zone hints).
+- **Extension System (`FamilyLineAPI`):** Public contract for optional satellite locale packs (`FamilyLine_Locale_*`) and third-party plugins.

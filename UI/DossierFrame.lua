@@ -143,11 +143,17 @@ local function EnsureFrame()
     end
     if f.SetBackdrop then
         f:SetBackdrop({
-            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+            bgFile = "Interface\\Buttons\\WHITE8x8",
             edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-            tile = true, tileSize = 16, edgeSize = 16,
-            insets = { left = 5, right = 5, top = 5, bottom = 5 },
+            tile = false, edgeSize = 16,
+            insets = { left = 4, right = 4, top = 4, bottom = 4 },
         })
+        if f.SetBackdropColor then
+            f:SetBackdropColor(0.05, 0.06, 0.09, 0.95)
+        end
+        if f.SetBackdropBorderColor then
+            f:SetBackdropBorderColor(0.65, 0.58, 0.38, 0.95)
+        end
     end
     if UISpecialFrames then
         table.insert(UISpecialFrames, "FamilyLineDossierFrame")
