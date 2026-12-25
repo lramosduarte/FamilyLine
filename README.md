@@ -1,48 +1,84 @@
+<p align="center">
+  <img src="Media/icon.png" alt="FamilyLine Icon" width="128" height="128" />
+</p>
+
 # FamilyLine
 
-**Family Houses, Verification & Kinship, Dual-Axis PvP & Same-Faction Reputation, Family Chat, and P2P Gossip Sync for World of Warcraft: Forever (`16001`–`16003`).**
+**FamilyLine** is a zero-dependency, 100% in-game **Family Houses, Kinship Verification, Dual-Axis PvP & Same-Faction Reputation, Family Chat, and P2P Gossip Sync** addon built specifically for **World of Warcraft: Forever (`1.60.x` / Interface `16001+`)** on official Blizzard servers.
+
+World of Warcraft: Forever gives every character a native **First Name + Surname**. **FamilyLine** turns surnames into a living social, kinship, and World PvP reputation network—complete with automatic, zero-setup integrations for **HeadHunter** and **Questie / QuestieDB**.
 
 ---
 
 ## Features
 
-- **Separate Family Houses & Verification:** Multiple friend groups sharing a surname can found independent Houses (`Surname#XXXX`), promote multiple co-founders (`PATRIARCH`) and `ELDER` officers, assign kinship relations (`Brother`, `Sister`, `Son`, `Spouse`, `Cousin`, `Alt`, etc.), set invite passwords (pure-Lua SHA-256/HMAC challenge), and mark unaffiliated namesakes as `Denied`.
-- **Managed Family Chat Channel:** Automatically joins your House's custom channel, subscribes your default chat frame, restores channel passwords on leader login, displays `[Patriarch]`/`[Elder]`/`[Verified]` badges, suppresses denied impostors, and adds `/fc <message>` and `/fl sos` PvP backup alerts.
-- **Opposite-Faction PvP Reputation & Ledger:** Tracks aggression (`Peaceful` → `Nemesis`), qualitative tags (`KoS`, `Ganker`, `CorpseCamper`, `Pack`, `FairDuelist`, `Peaceful`), and **Weekly / Monthly / All-Time** kill ledgers (both Faction-wide and against your own House).
-- **Same-Faction Trust & Diplomacy:** Social trust scoring (`Infamous` → `Revered`) protected by 1-vote-per-author and 72-hour proof-of-encounter anti-brigading gates, plus inter-House Diplomacy (`Allied`, `Neutral`, `Rival`) with Allied PvP SOS relays.
-- **Minimal Tooltip + Right-Click Inspect-Style Family Dossier:** Keeps tooltips clean (qualitative label + weekly kills) and adds a taint-safe right-click **"Inspect Family"** option (`Menu.ModifyMenu`) that works on **both friendly and enemy players**.
-- **Built-in Auto-Detected Integrations (`OptionalDeps` — zero extra downloads):**
-  - **HeadHunter - Wanted: Dead or Alive:** Automatically reads `HeadHunter_DB` in-memory (strictly read-only, zero SavedVariables bloat) to roll up `WANTED` outlaw ranks, `Bully`/`Pack` badges, bounties, and death reports by surname—adding `[WANTED]` tooltip badges, Dossier intel, and a `WANTED Only` filter.
-  - **Questie / QuestieDB (Forever v7):** Syncs active quests among verified House members and recursively solves `preQuestSingle` / `preQuestGroup` prerequisite chains so you get an ordered step-by-step **Catch-Up Checklist** (with starter NPC and zone) to match your family member's active quests.
-- **Continuous 3-Ring P2P Mesh Sync:** Propagates signed House manifests, PvP events, ratings, and extension payloads over permitted channels (`WHISPER`, `GUILD`, `PARTY`, `RAID`) with Adler-32 chunking and backoff—100% in-game with no external server required.
-- **Extension API (`FamilyLineAPI`):** Clean public API for optional satellite locale packs (`FamilyLine_Locale_*`) and future plugins.
+- **Separate Family Houses & Member Verification (Anti-Impostor):**
+  - Multiple independent friend groups sharing a common surname can each found their own **House** (`Surname#XXXX`) without colliding with unrelated namesakes.
+  - Supports **multiple co-founders (`PATRIARCH`)**, **`ELDER`** officers, and **`MEMBER`** roles, plus configurable verification permission policies (**Leaders Only** or **Any Verified Member**).
+  - Tag every verified relative with **Kinship Relations** (`Father`, `Mother`, `Brother`, `Sister`, `Son`, `Daughter`, `Spouse`, `Cousin`, `Uncle`, `Aunt`, `Grandparent`, `Alt`, or custom labels linked to a specific relative).
+  - Optional **House Invite Password** (pure-Lua SHA-256/HMAC challenge—passwords never travel in cleartext) with **Approval** or **Auto-Approve** join modes, plus explicit **Denied / Impostor** marking.
+- **Managed Family Chat Channel & PvP SOS:**
+  - Automatically joins your House's custom chat channel, subscribes your default chat frame, and restores the channel password whenever a leader logs in.
+  - Displays crisp **`[Patriarch]`**, **`[Elder]`**, and **`[Verified]`** chat badges while suppressing messages from denied impostors.
+  - Quick **`/fc <message>`** Family Chat shortcut and **`/fl sos`** PvP backup broadcast (includes enemy target, level, class, surname, zone, and coordinates—and relays automatically to **Allied Houses**).
+- **Opposite-Faction PvP Reputation & Kill Ledger:**
+  - Tracks enemy surnames with a **0–1000 Aggression Bar** (`Peaceful` → `Neutral` → `Opportunistic` → `Hostile` → `Aggressive (KoS)` → `Nemesis`) and qualitative behavior tags (`KoS`, `Ganker`, `CorpseCamper`, `Pack`, `FairDuelist`, `Peaceful`).
+  - Full **Weekly / Monthly / All-Time** kill ledgers separating **Faction-wide kills** and **Kills against your House**, with 60-second witness deduplication and 35-day automatic compaction into All-Time totals.
+- **Same-Faction Trust & House Diplomacy:**
+  - Social Trust bar (`-1000` to `+1000`, `Infamous` → `Revered`) with qualitative tags (`HelpedWPvP`, `ReliableDungeon`, `FairTrader`, `Helpful`, `Griefer`, `NinjaLoot`, `Leaver`, `Toxic`).
+  - Anti-brigading safeguards: **1 active rating per author**, confidence damping, and a **72-hour proof-of-encounter gate** (group, trade, or proximity).
+  - Inter-House Diplomacy (**`Allied`**, **`Neutral`**, **`Rival`**) highlighted directly in tooltips and Dossiers.
+- **Minimal Tooltip & Taint-Safe Right-Click Inspect-Style Dossier:**
+  - Keeps unit tooltips clean and readable (`TooltipDataProcessor`): enemy qualitative label + weekly kills (and `[WANTED]` when HeadHunter detects an active outlaw), or friendly House verification, diplomacy, and kinship.
+  - Adds **"Inspect Family"** via **`Menu.ModifyMenu`** (no taint!) to right-click menus—including **hostile targets** (`MENU_UNIT_ENEMY_PLAYER`), where Blizzard's native Inspect does not work.
+- **CLEU-Free Tracker & 1-Click Post-Death Toast:**
+  - Built natively for WoW: Forever's 12.0/Midnight security boundaries (no `COMBAT_LOG_EVENT_UNFILTERED`, full Secret-Value guards).
+  - Correlates nearby hostiles and level gaps on PvP death and displays a compact 8-second **1-click Toast** (`Fair Fight` | `Gank / KoS` | `Ignore`).
+- **Continuous 3-Ring P2P Mesh Sync (No External Server Needed):**
+  - Propagates signed House manifests, PvP events, social ratings, SOS alerts, and extension messages over permitted channels (`WHISPER`, `GUILD`, `PARTY`, `RAID`) using 210-byte Adler-32 chunked framing and automatic lockdown/throttle backoff.
+- **Built-in Auto-Detected Integrations (`OptionalDeps` — Zero Extra Addons Required):**
+  - **HeadHunter - Wanted: Dead or Alive:** Automatically reads `HeadHunter_DB` in-memory (strictly read-only, zero SavedVariables bloat) to roll up outlaw ranks (`Ganker` → `Dead or Alive`), `Bully`/`Pack` badges, active bounties, `[WANTED]` tooltip badges, Dossier intel, and a **`WANTED Only`** filter.
+  - **Questie / QuestieDB (Forever Contract v7):** Syncs active quests among verified members of your House and recursively traverses `preQuestSingle` (OR shortest branch) and `preQuestGroup` (AND) graphs to generate an ordered **Catch-Up Checklist** (with starter NPC and zone) so you can catch up to your family member's exact active quests.
+- **Modular Extension API (`FamilyLineAPI`):** Ships in **English (`enUS`)** by default with a clean plugin & language-pack API (`FamilyLine_Locale_*`).
 
 ---
 
 ## Screenshots
 
-| My House | Enemy Families (Paginated & Multi-Sort) |
-| :---: | :---: |
-| ![My House](screenshots/familypage.png) | ![Enemy Families](screenshots/enemyfamilies.png) |
+### My House Management (`/fl` → My House)
+Found or rename your House, configure your Family Chat channel and password, set invite passwords and verification policies (`Leaders Only` or `Any Verified Member`), verify relatives with kinship labels (`Brother`, `Son`, `Spouse`, `Alt`), and trigger PvP SOS alerts in one click.
 
-| Faction & Allies | Family Quest Sync (`QuestieDB`) |
-| :---: | :---: |
-| ![Faction & Allies](screenshots/allies.png) | ![Quest Sync](screenshots/questsync.png) |
+![My House Management](screenshots/familypage.png)
 
-| Network & Radar |
-| :---: |
-| ![Network & Radar](screenshots/sync.png) |
+### Enemy Families Catalog (`/fl` → Enemy Families)
+Browse thousands of opposite-faction surnames cleanly with **pagination**, live search, **Weekly / Monthly / All-Time** windows, **5 sort modes** (`Kills`, `Recent`, `Score`, `WANTED`, `A-Z`), and a **`WANTED Only`** filter powered automatically by HeadHunter when installed. Click any row to open its **Family Dossier**.
+
+![Enemy Families Paginated Catalog](screenshots/enemyfamilies.png)
+
+### Faction & Allies (`/fl` → Faction & Allies)
+Track same-faction Houses, filter by **All**, **Allied**, **Trusted**, or **Rival**, review verified member counts and social trust tiers, and click any House to open its Dossier or adjust diplomacy.
+
+![Faction and Allies Directory](screenshots/allies.png)
+
+### Family Quest Sync & Catch-Up Chains (`/fl` → Quest Sync)
+Automatically detects **QuestieDB (v7)** to sync active quests with verified members of your House and generate an ordered prerequisite **Catch-Up Checklist** showing exactly which quests (and starter NPCs/zones) you need to pick up to match your family member.
+
+![Family Quest Sync with QuestieDB](screenshots/questsync.png)
+
+### Network & Radar (`/fl` → Network & Radar)
+Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations (`QuestieDB`, `HeadHunter`), trigger manual sync or target inspection, and view the recent activity log.
+
+![Network and Radar Status](screenshots/sync.png)
 
 ---
 
-## Installation
+## Quick Start
 
-1. Install via **CurseForge** / **WowUp** (or download the latest release zip from GitHub Releases).
-2. Extract `FamilyLine` into your WoW: Forever AddOns folder:
-   - **Windows:** `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\FamilyLine`
-   - **macOS:** `/Applications/World of Warcraft/_forever_/Interface/AddOns/FamilyLine`
-   - **Linux (Steam/Proton):** `~/.local/share/Steam/steamapps/compatdata/<APP_ID>/pfx/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/FamilyLine`
-3. *(Optional)* Install **QuestieDB** (Forever) to unlock automatic prerequisite catch-up chains in **Quest Sync**, and **HeadHunter - Wanted: Dead or Alive** to enrich **Enemy Families** with live `WANTED` intel.
+1. Type **`/fl`** (or click **FamilyLine** in the minimap **Addon Compartment**) to open the main window.
+2. In **My House**, click **Found Family House** (or use `/fl house found`) to create your House and auto-join your Family Chat channel.
+3. Type **`/fc <message>`** anytime to chat directly in your Family House channel.
+4. **Right-click any friendly or enemy player's Target Frame** and select **Inspect Family** to open their **Family Dossier**.
+5. If you have **HeadHunter** and/or **QuestieDB** installed, FamilyLine detects them automatically—no configuration needed.
 
 ---
 
@@ -50,28 +86,83 @@
 
 | Command | Description |
 | :--- | :--- |
-| `/fl` | Open / toggle the main **FamilyLine** window |
+| `/fl` or `/familyline` | Open / toggle the main **FamilyLine** window |
 | `/fc <message>` | Send a message directly to your Family House chat channel |
-| `/fl inspect [Surname]` | Open the **Family Dossier** for your current target or a surname |
+| `/fl inspect [Surname]` | Open the **Family Dossier** for your current target or a specific surname |
 | `/fl sos` | Broadcast a PvP SOS alert (with target, zone, and coordinates) to your House & Allied Houses |
-| `/fl house ...` | Manage House via CLI (`found`, `info`, `rename`, `channel`, `verify`, `relation`, `role`, `deny`, `policy`, `pass`, `ally`, `rival`, `neutral`) |
+| `/fl house found [Name] [Chan] [Pass]` | Found a new Family House |
+| `/fl house info` | Show your House roster, roles, and kinship relations |
+| `/fl house rename <Display Name>` | Rename your House display name (Patriarch only) |
+| `/fl house channel <Name> [Pass]` | Change your House chat channel / password (Leaders) |
+| `/fl house verify <First Last> [Rel] [Of]` | Verify a family member and set optional kinship relation |
+| `/fl house relation <First Last> <Rel> [Of]` | Update a verified member's kinship relation |
+| `/fl house role <First Last> <PATRIARCH\|ELDER\|MEMBER>` | Promote or demote a member (multiple co-founders supported) |
+| `/fl house deny <First Last> [Reason]` | Mark an unaffiliated namesake as Denied/Impostor |
+| `/fl house policy <leaders\|any>` | Set who can verify new members |
+| `/fl house pass <Pass> [auto\|approval]` | Configure optional House invite password and join policy |
+| `/fl house <ally\|rival\|neutral> <HouseId>` | Set diplomacy status with another same-faction House |
 | `/fl rep <Surname>` | Print opposite-faction family reputation & Weekly/Monthly/All-Time kills |
-| `/fl sync [First Surname]` | Trigger manual P2P sync and show network stats |
+| `/fl logkill <First Last> [gank\|kos\|fair\|pack]` | Manually record an enemy PvP kill |
+| `/fl rate <HouseId> <pos\|neu\|neg> [tag]` | Rate a same-faction House (requires 72h encounter) |
+| `/fl sync [First Last]` | Trigger P2P sync and display network stats |
 | `/fl hh` | Refresh in-memory `HeadHunter` family index |
 | `/fl qsync` | Broadcast your active quests to online verified House members |
-| `/fl help` | Show full command list |
+| `/fl help` | Show full slash command reference |
 
 ---
 
-## Development & Testing
+## Installation
 
-Run the offline LuaJIT test suite (350+ tests covering Crypto, Houses, ChatChannel, Tracker, Reputation, 3-Ring Sync, UI models, HeadHunter, and QuestieDB ChainSolver):
+### Option 1: Install via CurseForge or WowUp (Recommended — Automatic Updates)
+- Search for **FamilyLine** in the **CurseForge** app (for **World of Warcraft: Forever**), **or**
+- In **WowUp** (`_forever_`), go to **Get Addons → Install from URL** and paste:
+  ```text
+  https://github.com/lramosduarte/FamilyLine
+  ```
+
+### Option 2: Manual Installation
+1. Download the latest `FamilyLine-*.zip` from [GitHub Releases](https://github.com/lramosduarte/FamilyLine/releases/latest).
+2. Extract `FamilyLine` into your WoW: Forever AddOns folder:
+   - **Windows:**
+     ```text
+     C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\FamilyLine
+     ```
+   - **macOS:**
+     ```text
+     /Applications/World of Warcraft/_forever_/Interface/AddOns/FamilyLine
+     ```
+   - **Linux (Steam / Proton):**
+     ```text
+     ~/.local/share/Steam/steamapps/compatdata/<APP_ID>/pfx/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/FamilyLine
+     ```
+3. Restart World of Warcraft completely so the client detects the addon.
+
+---
+
+## Built-in Optional Integrations
+
+| Addon | Integration Behavior |
+| :--- | :--- |
+| **[HeadHunter - Wanted: Dead or Alive](https://www.curseforge.com/wow/addons/headhunter-wanted-dead-or-alive)** | Strictly read-only in-memory rollup of `HeadHunter_DB` reports, outlaw ranks, `Bully`/`Pack` badges, and bounties by surname—powers `[WANTED]` tooltips, Dossier intel, and the `WANTED Only` filter with zero extra disk bloat. |
+| **[Questie](https://www.curseforge.com/wow/addons/questie) / [QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** | Uses `GetLibQuestieDB(7, "FamilyLine")` to solve recursive `preQuestSingle` / `preQuestGroup` prerequisite chains and show ordered Catch-Up Checklists (with starter NPC and zone) for your House members' active quests. |
+
+---
+
+## Localization & Extension API
+
+**FamilyLine** is English-first (`enUS`) by default. Optional companion language packs (`FamilyLine_Locale_<code >`) and third-party plugins integrate cleanly through the public **`FamilyLineAPI`** global without modifying core files.
+
+---
+
+## Development & Offline Tests
 
 ```bash
 luajit Tests/run_tests.lua
 ```
 
-See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the full architecture, WoW: Forever `16001`–`16003` API invariants, and roadmap (including Phase 7 Visual Family Tree & Diplomacy Diagrams).
+Runs 350+ offline unit and protocol simulation tests covering pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, HeadHunter in-memory rollups, and QuestieDB prerequisite chain solving.
+
+See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the complete architecture and roadmap (including upcoming **Phase 7: Visual Family Tree & Diplomacy Diagrams**).
 
 ---
 

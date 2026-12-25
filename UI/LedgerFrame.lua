@@ -616,8 +616,15 @@ local function EnsureFrame()
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
 
+    f.titleIcon = f:CreateTexture(nil, "ARTWORK")
+    f.titleIcon:SetSize(20, 20)
+    f.titleIcon:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -10)
+    if f.titleIcon.SetTexture then
+        f.titleIcon:SetTexture("Interface\\AddOns\\FamilyLine\\Media\\Icon")
+    end
+
     f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -12)
+    f.title:SetPoint("LEFT", f.titleIcon, "RIGHT", 8, 0)
     f.title:SetText("FamilyLine v" .. ns.version)
 
     f.content = CreateFrame("Frame", nil, f)

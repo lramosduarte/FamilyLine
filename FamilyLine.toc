@@ -5,6 +5,7 @@
 ## Version: @project-version@
 ## X-License: MIT
 ## OptionalDeps: QuestieDB, Questie, HeadHunter
+## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
 ## AddonCompartmentFunc: FamilyLine_OnAddonCompartmentClick
 ## SavedVariables: FamilyLineDB
 ## SavedVariablesPerCharacter: FamilyLineCharDB

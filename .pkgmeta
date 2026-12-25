@@ -14,6 +14,7 @@ ignore:
   - .pkgmeta
   - AGENTS.md
   - CHANGELOG.md
+  - Media/icon.png
   - README.md
   - screenshots
   - specs
