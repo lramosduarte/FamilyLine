@@ -4,6 +4,7 @@
 ## Author: Leonardo
 ## Version: @project-version@
 ## X-License: MIT
+## X-Curse-Project-ID: 1904180
 ## OptionalDeps: QuestieDB, Questie, HeadHunter
 ## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
 ## AddonCompartmentFunc: FamilyLine_OnAddonCompartmentClick
