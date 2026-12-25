@@ -1,6 +1,6 @@
 # FamilyLine — Product & Technical Specification
 
-> **Status:** Phase 4 Complete (271/271 LuaJIT tests passing — Ready for Phase 5)  
+> **Status:** Phase 5 Complete (295/295 LuaJIT tests passing — Ready for Phase 6)  
 > **Addon Name:** `FamilyLine` (Slash commands: `/fl`, `/familyline`; Sync prefix: `FamLn1`; Public API: `FamilyLineAPI`)  
 > **Target Client:** World of Warcraft: Forever (`## Interface: 16001, 16002, 16003`, 12.0/Midnight UI engine)  
 > **Default Language:** English (`enUS`) — core, docs, UI, and tests are 100% English; translations ship only as optional satellite extension addons (`FamilyLine_Locale_*`).
@@ -374,3 +374,4 @@ Implementation follows a strict vertical, testable order—no phase starts until
 | **Phase 4** | **3-Ring P2P Mesh Sync** | `Core/Sync.lua` (`FamLn1` wire format, chunking + Adler-32, throttle, Ring 1 `WHISPER`, Ring 2 `GUILD`/`PARTY`/`RAID`, Ring 3 peer gossip + channel-roster discovery, cross-home-server bridge, signature verification, dedup), protocol simulation tests. |
 | **Phase 5** | **UI Layer (Tooltip, Dossier & Ledger)** | `UI/Tooltip.lua` (minimal weekly + qualitative lines), `UI/ContextMenu.lua` (`Menu.ModifyMenu` friendly + enemy), `UI/DossierFrame.lua` (Inspect-style panel + integration/extension slot), `UI/LedgerFrame.lua` (5 core tabs + dynamic extension tabs), `Bootstrap.lua`. |
 | **Phase 6** | **Built-in Optional Integrations (`QuestieDB` & `HeadHunter`) + Locale Template** | `Integrations/QuestieAdapter.lua`, `Integrations/ChainSolver.lua`, `Integrations/QuestSync.lua`, `UI/QuestSyncTab.lua` (with full graph unit tests); `Integrations/HeadhunterAdapter.lua`, `Integrations/HeadhunterIngestor.lua` (with dedup & badge-mapping tests + auto-shown Dossier/Tooltip hooks); optional `FamilyLine_Locale_ptBR` satellite scaffold after English release is verified. |
+| **Phase 7** *(Future)* | **Visual Diagrams (Family Tree & Diplomacy Graph)** | Interactive node-and-edge canvas (`CreateLine()`) tabs in `LedgerFrame`: (1) **Family Tree** visualizing verified House kinship relations (`Father`/`Mother` -> `Spouse`/`Brother`/`Sister` -> `Son`/`Daughter`, with `Alt` grouping), and (2) **Diplomacy & Feud Map** centering your House with color-coded links to `Allied` Houses, same-faction `Rivals`, and top hostile enemy families (clickable nodes open the Family Dossier). |

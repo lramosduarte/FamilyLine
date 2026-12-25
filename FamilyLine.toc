@@ -25,5 +25,9 @@ Core\Sync.lua
 Core\ExtensionAPI.lua
 
 UI\Toast.lua
+UI\Tooltip.lua
+UI\ContextMenu.lua
+UI\DossierFrame.lua
+UI\LedgerFrame.lua
 
 Bootstrap.lua

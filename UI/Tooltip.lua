@@ -1,0 +1,140 @@
+local _, ns = ...
+
+local Tooltip = {}
+ns.Tooltip = Tooltip
+
+local hooked = false
+
+local function ColorText(hexColor, text)
+    return "|c" .. (hexColor or "ffffffff") .. tostring(text) .. "|r"
+end
+
+-- Pure, unit-testable builder returning minimal tooltip lines (max 2 core lines)
+function Tooltip.BuildLines(ident)
+    if not ident or not ident.surname then
+        return {}
+    end
+
+    local lines = {}
+    local settings = ns.DB and ns.DB.GetSettings() or {}
+
+    if ident.isEnemy then
+        local ledger = ns.Reputation and ns.Reputation.GetEnemyLedger(ident.surname)
+        local tier = (ledger and ledger.tier) or ns.Reputation.GetEnemyTier(ns.Reputation.ENEMY_DEFAULT_SCORE)
+        local wantedBadge = ""
+
+        -- Query read-only external intel providers (e.g. HeadHunter WANTED flag in Phase 6)
+        if settings.showHeadhunterTooltip ~= false and ns.Ext and ns.Ext.GetExternalIntelProviders then
+            for _, providerFn in pairs(ns.Ext.GetExternalIntelProviders()) do
+                local ok, intel = pcall(providerFn, ident)
+                if ok and type(intel) == "table" and intel.isWanted then
+                    wantedBadge = " " .. ColorText("ffff3333", "[WANTED]")
+                    break
+                end
+            end
+        end
+
+        local header = string.format(
+            "%s Family - %s%s",
+            ident.surname,
+            ColorText(tier.color, tier.label),
+            wantedBadge
+        )
+        lines[#lines + 1] = { left = header, r = 0.9, g = 0.9, b = 0.9 }
+
+        local wkKills = (ledger and ledger.weekly and ledger.weekly.killsAgainstFaction) or 0
+        if wkKills > 0 then
+            local wkHouse = (ledger.weekly.killsAgainstMyHouse) or 0
+            local wkLine = string.format("Weekly kills: %d", wkKills)
+            if wkHouse > 0 then
+                wkLine = wkLine .. string.format(" (My House: %d)", wkHouse)
+            end
+            lines[#lines + 1] = { left = wkLine, r = 1.0, g = 0.55, b = 0.45 }
+        end
+    else
+        local state, houseId, memberRec = ns.House.GetCharacterVerificationState(ident.fullName)
+        if state == ns.House.STATE.VERIFIED and houseId then
+            local house = ns.House.GetHouse(houseId)
+            local houseLabel = (house and house.displayName) or ("House " .. ident.surname)
+            local diplo = ns.House.GetDiplomacy(houseId)
+            local badge = ColorText("ff33ff66", "[Verified]")
+            if diplo == ns.House.DIPLOMACY.ALLIED then
+                badge = ColorText("ff33ccff", "[Verified - Allied]")
+            elseif diplo == ns.House.DIPLOMACY.RIVAL then
+                badge = ColorText("ffff5555", "[Verified - Rival]")
+            end
+
+            local repSum = ns.Reputation and ns.Reputation.GetSameFactionSummary(houseId)
+            local tierStr = ""
+            if repSum and repSum.uniqueAuthors > 0 then
+                tierStr = " - " .. ColorText(repSum.tier.color, repSum.tier.label)
+            end
+
+            lines[#lines + 1] = {
+                left = string.format("%s %s%s", houseLabel, badge, tierStr),
+                r = 0.9, g = 0.95, b = 1.0,
+            }
+
+            if memberRec and memberRec.relation then
+                local relText = memberRec.relation .. (memberRec.relatedTo and (" of " .. memberRec.relatedTo) or "")
+                lines[#lines + 1] = { left = relText, r = 0.72, g = 0.85, b = 0.95 }
+            end
+        elseif state == ns.House.STATE.DENIED then
+            lines[#lines + 1] = {
+                left = string.format("Surname: %s %s", ident.surname, ColorText("ffff4444", "[Denied]")),
+                r = 0.9, g = 0.5, b = 0.5,
+            }
+        elseif settings.showUnverifiedTooltip ~= false then
+            lines[#lines + 1] = {
+                left = string.format("Surname: %s (Unverified)", ident.surname),
+                r = 0.65, g = 0.65, b = 0.65,
+            }
+        end
+    end
+
+    return lines
+end
+
+function Tooltip.OnUnitTooltip(tooltip)
+    if not tooltip or not tooltip.GetUnit or not tooltip.AddLine then return end
+    local _, unit = tooltip:GetUnit()
+    if not unit then return end
+
+    local ident = ns.Api.SafeUnitIdentity(unit)
+    if not ident or not ident.surname then return end
+
+    local lines = Tooltip.BuildLines(ident)
+    for i = 1, #lines do
+        local ln = lines[i]
+        tooltip:AddLine(ln.left, ln.r or 1, ln.g or 1, ln.b or 1)
+    end
+
+    -- Invoke optional extension tooltip providers
+    if ns.Ext and ns.Ext.GetTooltipProviders then
+        local providers = ns.Ext.GetTooltipProviders()
+        for i = 1, #providers do
+            pcall(providers[i], tooltip, ident)
+        end
+    end
+end
+
+function Tooltip.Init()
+    if hooked then return true end
+    hooked = true
+
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
+        and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tooltip)
+            if tooltip == GameTooltip then
+                Tooltip.OnUnitTooltip(tooltip)
+            end
+        end)
+        return true
+    elseif GameTooltip and GameTooltip.HookScript then
+        GameTooltip:HookScript("OnTooltipSetUnit", function(tooltip)
+            Tooltip.OnUnitTooltip(tooltip)
+        end)
+        return true
+    end
+    return false
+end

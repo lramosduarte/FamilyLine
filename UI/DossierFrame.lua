@@ -1,0 +1,452 @@
+local _, ns = ...
+
+local Dossier = {}
+ns.DossierFrame = Dossier
+
+local frame = nil
+local currentCtx = nil
+local currentViewModel = nil
+
+local function HexToRGB(hexColor)
+    if type(hexColor) ~= "string" then return 0.8, 0.8, 0.8 end
+    local h = hexColor:gsub("^ff", "")
+    local r = tonumber(h:sub(1, 2), 16) or 204
+    local g = tonumber(h:sub(3, 4), 16) or 204
+    local b = tonumber(h:sub(5, 6), 16) or 204
+    return r / 255, g / 255, b / 255
+end
+
+-- Pure, unit-testable ViewModel builder for both enemy and friendly dossiers
+function Dossier.BuildViewModel(ctx)
+    if not ctx or not ctx.surname then return nil end
+
+    local isEnemy = ctx.isEnemy and true or false
+    local vm = {
+        fullName = ctx.fullName or ctx.surname,
+        surname = ctx.surname,
+        isEnemy = isEnemy,
+        class = ctx.class,
+        level = ctx.level,
+        guild = ctx.guild,
+        lastZone = ctx.lastZone,
+        badges = {},
+        members = {},
+        topTags = {},
+        externalIntel = {},
+    }
+
+    if isEnemy then
+        local ledger = ns.Reputation.GetEnemyLedger(ctx.surname)
+        local score = ledger and ledger.score or ns.Reputation.ENEMY_DEFAULT_SCORE
+        local tier = ledger and ledger.tier or ns.Reputation.GetEnemyTier(score)
+
+        vm.title = ctx.surname .. " Family"
+        vm.subtitle = "Opposite Faction"
+        vm.score = score
+        vm.scoreMin = 0
+        vm.scoreMax = 1000
+        vm.tier = tier
+        vm.uniqueSources = ledger and ledger.uniqueReporters or 0
+        vm.topTags = ledger and ledger.topTags or {}
+        vm.weekly = ledger and ledger.weekly or { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
+        vm.monthly = ledger and ledger.monthly or { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
+        vm.allTime = ledger and ledger.allTime or { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
+
+        for _, m in pairs((ledger and ledger.members) or {}) do
+            vm.members[#vm.members + 1] = {
+                fullName = m.fullName or "Unknown",
+                detail = string.format("%s%s%s",
+                    m.level and ("Lv " .. tostring(m.level) .. " ") or "",
+                    m.class or "",
+                    m.lastZone and (" - " .. m.lastZone) or ""
+                ),
+            }
+        end
+        table.sort(vm.members, function(a, b) return a.fullName < b.fullName end)
+
+        -- Collect read-only external intel (e.g. HeadHunter WANTED summary)
+        if ns.Ext and ns.Ext.GetExternalIntelProviders then
+            for extId, providerFn in pairs(ns.Ext.GetExternalIntelProviders()) do
+                local ok, intel = pcall(providerFn, ctx)
+                if ok and type(intel) == "table" then
+                    vm.externalIntel[extId] = intel
+                end
+            end
+        end
+    else
+        local state, houseId, memRec = ns.House.GetCharacterVerificationState(ctx.fullName or "", ctx.houseId)
+        local house = houseId and ns.House.GetHouse(houseId) or (ctx.houseId and ns.House.GetHouse(ctx.houseId))
+        vm.verificationState = state
+        vm.houseId = house and house.houseId or nil
+        vm.targetKey = vm.houseId or (ctx.compactKey and ("char:" .. ctx.compactKey)) or nil
+
+        if house then
+            vm.title = house.displayName
+            vm.subtitle = string.format("%s | Verified", house.houseId)
+            vm.diplomacy = ns.House.GetDiplomacy(house.houseId)
+            local verifiedList = ns.House.GetVerifiedMembers(house.houseId)
+            for i = 1, #verifiedList do
+                local m = verifiedList[i]
+                local rel = m.relation and (m.relation .. (m.relatedTo and (" of " .. m.relatedTo) or "")) or ""
+                vm.members[#vm.members + 1] = {
+                    fullName = m.fullName,
+                    role = m.role,
+                    detail = "[" .. m.role .. "]" .. (rel ~= "" and (" " .. rel) or ""),
+                }
+            end
+        else
+            vm.title = ctx.surname .. " (Unlinked)"
+            vm.subtitle = (state == ns.House.STATE.DENIED) and "Denied / Unaffiliated" or "Not verified in any House"
+            vm.diplomacy = ns.House.DIPLOMACY.NEUTRAL
+        end
+
+        local repSum = vm.targetKey and ns.Reputation.GetSameFactionSummary(vm.targetKey) or nil
+        vm.score = repSum and repSum.score or 0
+        vm.scoreMin = -1000
+        vm.scoreMax = 1000
+        vm.tier = repSum and repSum.tier or ns.Reputation.GetSameFactionTier(0)
+        vm.uniqueSources = repSum and repSum.uniqueAuthors or 0
+        vm.topTags = repSum and repSum.topTags or {}
+        vm.myMemberRec = memRec
+    end
+
+    return vm
+end
+
+local function CreateActionButton(parent, text, width, onClick)
+    local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    btn:SetSize(width, 22)
+    btn:SetText(text)
+    btn:SetScript("OnClick", onClick)
+    return btn
+end
+
+local function EnsureFrame()
+    if frame then return frame end
+    if not CreateFrame or not UIParent then return nil end
+
+    local ok, f = pcall(CreateFrame, "Frame", "FamilyLineDossierFrame", UIParent, "BackdropTemplate")
+    if not ok or not f then
+        f = CreateFrame("Frame", "FamilyLineDossierFrame", UIParent)
+    end
+    if not f or not f.SetSize then return nil end
+
+    f:SetSize(420, 500)
+    f:SetPoint("CENTER", UIParent, "CENTER", 220, 20)
+    f:SetFrameStrata("HIGH")
+    if f.SetMovable then
+        f:SetMovable(true)
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    end
+    if f.SetBackdrop then
+        f:SetBackdrop({
+            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+            tile = true, tileSize = 16, edgeSize = 16,
+            insets = { left = 5, right = 5, top = 5, bottom = 5 },
+        })
+    end
+    if UISpecialFrames then
+        table.insert(UISpecialFrames, "FamilyLineDossierFrame")
+    end
+
+    -- Close button
+    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+
+    -- Header
+    f.titleText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    f.titleText:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -14)
+    f.titleText:SetPoint("TOPRIGHT", f, "TOPRIGHT", -36, -14)
+    f.titleText:SetJustifyH("LEFT")
+
+    f.subText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.subText:SetPoint("TOPLEFT", f.titleText, "BOTTOMLEFT", 0, -4)
+    f.subText:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -34)
+    f.subText:SetJustifyH("LEFT")
+
+    f.metaText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.metaText:SetPoint("TOPLEFT", f.subText, "BOTTOMLEFT", 0, -3)
+    f.metaText:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -50)
+    f.metaText:SetJustifyH("LEFT")
+
+    -- Reputation StatusBar
+    local bar = CreateFrame("StatusBar", nil, f)
+    bar:SetSize(388, 18)
+    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -72)
+    if bar.SetStatusBarTexture then
+        bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    end
+    local barBg = bar:CreateTexture(nil, "BACKGROUND")
+    barBg:SetAllPoints(bar)
+    barBg:SetColorTexture(0.1, 0.1, 0.1, 0.8)
+    bar.label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    bar.label:SetPoint("CENTER", bar, "CENTER", 0, 0)
+    f.repBar = bar
+
+    -- Tags line
+    f.tagsText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.tagsText:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
+    f.tagsText:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -6)
+    f.tagsText:SetJustifyH("LEFT")
+
+    -- Kill / Death Ledger block (shown for enemy families)
+    f.ledgerText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.ledgerText:SetPoint("TOPLEFT", f.tagsText, "BOTTOMLEFT", 0, -8)
+    f.ledgerText:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -118)
+    f.ledgerText:SetJustifyH("LEFT")
+
+    -- Members & Extension Info Scroll Area
+    f.bodyText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.bodyText:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -172)
+    f.bodyText:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, 78)
+    f.bodyText:SetJustifyH("LEFT")
+    f.bodyText:SetJustifyV("TOP")
+
+    -- Extension section container (bottom above actions)
+    f.extContainer = CreateFrame("Frame", nil, f)
+    f.extContainer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 44)
+    f.extContainer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, 44)
+    f.extContainer:SetHeight(32)
+    f.extText = f.extContainer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.extText:SetAllPoints(f.extContainer)
+    f.extText:SetJustifyH("LEFT")
+
+    -- Action Buttons Footer
+    f.actionBtns = {}
+    local function ResetButtons()
+        for i = 1, #f.actionBtns do
+            f.actionBtns[i]:Hide()
+        end
+    end
+    f.ResetButtons = ResetButtons
+
+    f.btn1 = CreateActionButton(f, "", 92, function() end)
+    f.btn1:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 14)
+    f.btn2 = CreateActionButton(f, "", 92, function() end)
+    f.btn2:SetPoint("LEFT", f.btn1, "RIGHT", 6, 0)
+    f.btn3 = CreateActionButton(f, "", 92, function() end)
+    f.btn3:SetPoint("LEFT", f.btn2, "RIGHT", 6, 0)
+    f.btn4 = CreateActionButton(f, "", 92, function() end)
+    f.btn4:SetPoint("LEFT", f.btn3, "RIGHT", 6, 0)
+    f.actionBtns = { f.btn1, f.btn2, f.btn3, f.btn4 }
+
+    f:Hide()
+    frame = f
+    return frame
+end
+
+local function BindAction(btn, label, fn)
+    btn:SetText(label)
+    btn:SetScript("OnClick", fn)
+    btn:Show()
+end
+
+function Dossier.Refresh()
+    if not currentCtx then return end
+    local vm = Dossier.BuildViewModel(currentCtx)
+    currentViewModel = vm
+    if not vm then return end
+
+    local f = EnsureFrame()
+    if not f then return vm end
+
+    f.titleText:SetText(vm.title)
+    local sub = vm.subtitle
+    if vm.diplomacy and vm.diplomacy ~= "NEUTRAL" then
+        sub = sub .. " | Diplomacy: " .. vm.diplomacy
+    end
+    f.subText:SetText(sub)
+
+    local metaParts = { vm.fullName }
+    if vm.level and vm.level > 0 then metaParts[#metaParts + 1] = "Lv " .. tostring(vm.level) end
+    if vm.class then metaParts[#metaParts + 1] = vm.class end
+    if vm.guild then metaParts[#metaParts + 1] = "<" .. vm.guild .. ">" end
+    if vm.lastZone then metaParts[#metaParts + 1] = vm.lastZone end
+    f.metaText:SetText(table.concat(metaParts, "  |  "))
+
+    -- StatusBar
+    local r, g, b = HexToRGB(vm.tier.color)
+    f.repBar:SetMinMaxValues(vm.scoreMin, vm.scoreMax)
+    f.repBar:SetValue(vm.score)
+    if f.repBar.SetStatusBarColor then
+        f.repBar:SetStatusBarColor(r, g, b, 1)
+    end
+    f.repBar.label:SetText(string.format("%s (%d) - %d sources", vm.tier.label, vm.score, vm.uniqueSources))
+
+    -- Tags
+    local tagParts = {}
+    for i = 1, math.min(4, #vm.topTags) do
+        local t = vm.topTags[i]
+        tagParts[#tagParts + 1] = string.format("[%s (%d)]", t.id, t.count)
+    end
+    f.tagsText:SetText(#tagParts > 0 and ("Tags: " .. table.concat(tagParts, " ")) or "Tags: None yet")
+
+    -- Ledger / Members
+    if vm.isEnemy then
+        f.ledgerText:SetText(string.format(
+            "Kills (They killed us):   Weekly: %d (House: %d)  |  Monthly: %d  |  All-Time: %d\nOur Kills (We killed them): Weekly: %d  |  Monthly: %d  |  All-Time: %d",
+            vm.weekly.killsAgainstFaction, vm.weekly.killsAgainstMyHouse, vm.monthly.killsAgainstFaction, vm.allTime.killsAgainstFaction,
+            vm.weekly.deathsToFaction, vm.monthly.deathsToFaction, vm.allTime.deathsToFaction
+        ))
+    else
+        f.ledgerText:SetText("Same-Faction House / Social Profile")
+    end
+
+    local lines = {}
+    lines[#lines + 1] = vm.isEnemy and "Observed Members:" or "Verified House Members:"
+    if #vm.members == 0 then
+        lines[#lines + 1] = "  (None recorded yet)"
+    else
+        for i = 1, math.min(12, #vm.members) do
+            local m = vm.members[i]
+            lines[#lines + 1] = string.format("  - %s  %s", m.fullName, m.detail or "")
+        end
+    end
+    f.bodyText:SetText(table.concat(lines, "\n"))
+
+    -- Extension / Built-in Integration Dossier Sections
+    local extLines = {}
+    if ns.Ext and ns.Ext.GetDossierSections then
+        local sections = ns.Ext.GetDossierSections()
+        for i = 1, #sections do
+            local sec = sections[i]
+            local show = true
+            if type(sec.shouldShow) == "function" then
+                local ok, res = pcall(sec.shouldShow, currentCtx, vm)
+                show = ok and (res and true or false)
+            end
+            if show then
+                local ok, rendered = pcall(sec.render, f.extContainer, currentCtx, vm)
+                if ok and type(rendered) == "string" and rendered ~= "" then
+                    extLines[#extLines + 1] = sec.title .. ": " .. rendered
+                end
+            end
+        end
+    end
+    f.extText:SetText(table.concat(extLines, "\n"))
+
+    -- Context-sensitive footer buttons
+    f.ResetButtons()
+    if vm.isEnemy then
+        BindAction(f.btn1, "Log Kill", function()
+            ns.Reputation.RecordPvPEvent({
+                kind = "PVP_KILL_BY_ENEMY",
+                source = "local",
+                surname = vm.surname,
+                killer = vm.fullName,
+                zone = ns.Api.GetZoneText(),
+            })
+            Dossier.Refresh()
+        end)
+        BindAction(f.btn2, "Log Gank", function()
+            ns.Reputation.RecordPvPEvent({
+                kind = "PVP_KILL_BY_ENEMY",
+                source = "local",
+                surname = vm.surname,
+                killer = vm.fullName,
+                zone = ns.Api.GetZoneText(),
+                tags = { "Ganker" },
+            })
+            Dossier.Refresh()
+        end)
+        BindAction(f.btn3, "Tag KoS", function()
+            ns.Reputation.TagEnemyFamily(vm.surname, "KoS")
+            Dossier.Refresh()
+        end)
+        BindAction(f.btn4, "Tag Peaceful", function()
+            ns.Reputation.TagEnemyFamily(vm.surname, "Peaceful")
+            Dossier.Refresh()
+        end)
+    else
+        local tKey = vm.targetKey
+        if tKey then
+            BindAction(f.btn1, "Rate +", function()
+                local ok, err = ns.Reputation.RateSameFaction(tKey, {
+                    sentiment = 1,
+                    tags = { "Helpful" },
+                    targetCharacterFullName = vm.fullName,
+                })
+                if not ok then ns.Warn("Rate failed: " .. tostring(err)) end
+                Dossier.Refresh()
+            end)
+            BindAction(f.btn2, "Rate -", function()
+                local ok, err = ns.Reputation.RateSameFaction(tKey, {
+                    sentiment = -1,
+                    tags = { "Griefer" },
+                    targetCharacterFullName = vm.fullName,
+                })
+                if not ok then ns.Warn("Rate failed: " .. tostring(err)) end
+                Dossier.Refresh()
+            end)
+        end
+        if vm.houseId and ns.House.GetMyHouse() and ns.House.IsLeader(ns.House.GetMyHouse()) and vm.houseId ~= ns.House.GetMyHouse().houseId then
+            local nextDip = (vm.diplomacy == ns.House.DIPLOMACY.ALLIED) and ns.House.DIPLOMACY.NEUTRAL or ns.House.DIPLOMACY.ALLIED
+            BindAction(f.btn3, nextDip == "ALLIED" and "Set Allied" or "Clear Ally", function()
+                ns.House.SetDiplomacy(vm.houseId, nextDip)
+                Dossier.Refresh()
+            end)
+        end
+        local myHouse = ns.House.GetMyHouse()
+        if myHouse and ns.House.CanVerify(myHouse) and ns.Api.NormalizeSurnameKey(vm.surname) == ns.Api.NormalizeSurnameKey(myHouse.surname) then
+            if vm.verificationState ~= ns.House.STATE.VERIFIED then
+                BindAction(f.btn4, "Verify Member", function()
+                    ns.House.VerifyMember(vm.fullName, {})
+                    Dossier.Refresh()
+                end)
+            end
+        end
+    end
+
+    f:Show()
+    return vm
+end
+
+function Dossier.OpenForContext(ctx)
+    if not ctx or not ctx.surname then return nil end
+    currentCtx = ctx
+    return Dossier.Refresh()
+end
+
+function Dossier.OpenForUnit(unit)
+    local ident = ns.Api.SafeUnitIdentity(unit or "target")
+    if not ident or not ident.surname then return nil, "NO_VALID_PLAYER_TARGET" end
+    return Dossier.OpenForContext(ident)
+end
+
+function Dossier.OpenForSurname(surname, isEnemy)
+    if not surname or surname == "" then return nil end
+    return Dossier.OpenForContext({
+        fullName = surname .. " Family",
+        surname = surname,
+        surnameKey = ns.Api.NormalizeSurnameKey(surname),
+        isEnemy = (isEnemy ~= false),
+        isFriend = (isEnemy == false),
+    })
+end
+
+function Dossier.OpenForHouse(houseId)
+    local house = ns.House.GetHouse(houseId)
+    if not house then return nil end
+    return Dossier.OpenForContext({
+        fullName = house.founderName or house.displayName,
+        surname = house.surname,
+        surnameKey = ns.Api.NormalizeSurnameKey(house.surname),
+        houseId = house.houseId,
+        isEnemy = false,
+        isFriend = true,
+    })
+end
+
+function Dossier.GetCurrentViewModel()
+    return currentViewModel
+end
+
+function Dossier.Hide()
+    if frame and frame.Hide then
+        frame:Hide()
+    end
+end

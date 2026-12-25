@@ -15,6 +15,7 @@ end
 function Bootstrap.PrintHelp()
     local L = ns.L
     ns.Print(string.format(L.HELP_HEADER, ns.version))
+    ns.Print(L.HELP_INSPECT)
     ns.Print(L.HELP_STATUS)
     ns.Print(L.HELP_HOUSE)
     ns.Print(L.HELP_REP)
@@ -219,8 +220,24 @@ function Bootstrap.HandleSlashCommand(rawMsg)
     local cmd, arg = msg:match("^(%S+)%s*(.-)$")
     cmd = cmd and cmd:lower() or ""
 
-    if cmd == "" or cmd == "help" then
+    if cmd == "" then
+        if ns.LedgerFrame and ns.LedgerFrame.Toggle and UIParent then
+            ns.LedgerFrame.Toggle()
+        else
+            Bootstrap.PrintHelp()
+        end
+    elseif cmd == "help" then
         Bootstrap.PrintHelp()
+    elseif cmd == "inspect" then
+        local sur = (arg or ""):match("^(%S+)")
+        if sur then
+            ns.DossierFrame.OpenForSurname(sur, true)
+        else
+            local vm, err = ns.DossierFrame.OpenForUnit("target")
+            if not vm then
+                ns.Warn("Inspect failed: " .. tostring(err))
+            end
+        end
     elseif cmd == "status" then
         Bootstrap.PrintStatus()
     elseif cmd == "house" then
@@ -342,7 +359,11 @@ function Bootstrap.HandleSlashCommand(rawMsg)
 end
 
 function FamilyLine_OnAddonCompartmentClick()
-    ns.Print(string.format(ns.L.COMPARTMENT_CLICK, ns.version))
+    if ns.LedgerFrame and ns.LedgerFrame.Toggle and UIParent then
+        ns.LedgerFrame.Toggle()
+    else
+        ns.Print(string.format(ns.L.COMPARTMENT_CLICK, ns.version))
+    end
 end
 
 local eventFrame = CreateFrame("Frame")
@@ -360,6 +381,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.Tracker.Enable()
         ns.Sync.Enable()
         ns.Toast.Init()
+        ns.Tooltip.Init()
+        ns.ContextMenu.Init()
         if ns.House.GetMyHouse() then
             ns.ChatChannel.JoinHouseChannel()
         end

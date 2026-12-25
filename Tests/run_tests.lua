@@ -316,6 +316,22 @@ end
 
 _G.SlashCmdList = {}
 
+-- Mock Menu.ModifyMenu & TooltipDataProcessor (WoW: Forever 16001)
+local hookedMenuTags = {}
+_G.Menu = {
+    ModifyMenu = function(tag, fn)
+        hookedMenuTags[tag] = fn
+    end,
+}
+
+local tooltipPostCalls = {}
+_G.Enum = { TooltipDataType = { Unit = 2 } }
+_G.TooltipDataProcessor = {
+    AddTooltipPostCall = function(dataType, fn)
+        tooltipPostCalls[dataType] = fn
+    end,
+}
+
 -- ============================================================
 -- 3. Load all addon modules in exact .toc order
 -- ============================================================
@@ -968,7 +984,7 @@ Assert(#printedLines >= 1 and printedLines[1]:find("Frost Family") ~= nil, "/fl 
 -- ============================================================
 -- 7. Phase 4 Functional Tests (3-Ring P2P Mesh Sync)
 -- ============================================================
-
+do
 -- Test M: Escaping, Envelope Framing, Adler-32 Tamper Check & Out-of-Order Chunk Reassembly
 local tricky = "A|B;C=D,E:F#G%H"
 AssertEq(ns.Sync.Unescape(ns.Sync.Escape(tricky)), tricky, "Escape/Unescape roundtrip preserves all delimiters")
@@ -1141,11 +1157,82 @@ AssertEq(errG2, "NO_ELIGIBLE_PEER", "Returns NO_ELIGIBLE_PEER during cooldown")
 printedLines = {}
 SlashCmdList["FAMILYLINE"]("sync")
 Assert(#printedLines >= 1 and printedLines[1]:find("Sync triggered") ~= nil, "/fl sync triggers sync and prints network stats")
+end
+
+-- ============================================================
+-- 8. Phase 5 Functional Tests (Tooltip, ContextMenu, Dossier, Ledger)
+-- ============================================================
+do
+-- Test P: Minimal Tooltip (Enemy + WANTED external intel + Verified Ally + Denied + Unverified)
+local enemyIdent = ns.Api.SafeUnitIdentity("target") -- Kaelen Frost
+local enemyLines = ns.Tooltip.BuildLines(enemyIdent)
+Assert(#enemyLines >= 1 and enemyLines[1].left:find("Frost Family") ~= nil, "Enemy tooltip shows Surname Family + Tier")
+Assert(#enemyLines == 2 and enemyLines[2].left:find("Weekly kills:") ~= nil, "Enemy tooltip shows Weekly kills line")
+
+-- External intel provider (simulating HeadHunter WANTED badge)
+FamilyLineAPI.RegisterExternalIntelProvider("mock_hh", function(ident)
+    if ident.surname == "Frost" then
+        return { isWanted = true, rank = "Most Wanted" }
+    end
+end)
+local wantedLines = ns.Tooltip.BuildLines(enemyIdent)
+Assert(wantedLines[1].left:find("%[WANTED%]") ~= nil, "Enemy tooltip appends [WANTED] when external intel reports active outlaw")
+
+local allyIdent = { fullName = "Other Bodock", firstName = "Other", surname = "Bodock", isEnemy = false, isFriend = true }
+local allyLines = ns.Tooltip.BuildLines(allyIdent)
+Assert(#allyLines >= 1 and allyLines[1].left:find("Verified %- Allied") ~= nil, "Allied verified House member tooltip shows [Verified - Allied]")
+
+local deniedIdent = { fullName = "Fake Bodock", firstName = "Fake", surname = "Bodock", isEnemy = false, isFriend = true }
+local deniedLines = ns.Tooltip.BuildLines(deniedIdent)
+Assert(#deniedLines == 1 and deniedLines[1].left:find("%[Denied%]") ~= nil, "Denied namesake tooltip shows [Denied]")
+
+local unlinkedIdent = { fullName = "Stranger Bodock", firstName = "Stranger", surname = "Bodock", isEnemy = false, isFriend = true }
+local unlLines = ns.Tooltip.BuildLines(unlinkedIdent)
+Assert(#unlLines == 1 and unlLines[1].left:find("Unverified") ~= nil, "Unlinked namesake tooltip shows (Unverified)")
+FamilyLineDB.settings.showUnverifiedTooltip = false
+AssertEq(#ns.Tooltip.BuildLines(unlinkedIdent), 0, "Unlinked tooltip hidden when showUnverifiedTooltip=false")
+FamilyLineDB.settings.showUnverifiedTooltip = true
+
+-- Test Q: ContextMenu (Menu.ModifyMenu on Enemy & Friendly targets -> opens Dossier)
+Assert(hookedMenuTags["MENU_UNIT_ENEMY_PLAYER"] ~= nil, "ContextMenu hooks MENU_UNIT_ENEMY_PLAYER")
+Assert(hookedMenuTags["MENU_UNIT_PLAYER"] ~= nil, "ContextMenu hooks MENU_UNIT_PLAYER")
+
+local mockMenuButtons = {}
+local mockRoot = {
+    CreateDivider = function() end,
+    CreateButton = function(_, label, onClick)
+        mockMenuButtons[#mockMenuButtons + 1] = { label = label, onClick = onClick }
+    end,
+}
+local okMenu = ns.ContextMenu.BuildMenuEntries("MENU_UNIT_ENEMY_PLAYER", mockRoot, { unit = "target" })
+Assert(okMenu == true and #mockMenuButtons >= 1, "ContextMenu adds Inspect Family button on enemy player")
+AssertEq(mockMenuButtons[1].label, "Inspect Family", "Button label is 'Inspect Family'")
+mockMenuButtons[1].onClick()
+local dossierVM = ns.DossierFrame.GetCurrentViewModel()
+Assert(dossierVM ~= nil and dossierVM.surname == "Frost" and dossierVM.isEnemy == true, "Clicking Inspect Family opens enemy Family Dossier")
+Assert(dossierVM.externalIntel["mock_hh"] ~= nil and dossierVM.externalIntel["mock_hh"].rank == "Most Wanted", "Enemy Dossier captures external intel providers")
+
+-- Friendly House Dossier ViewModel
+local allyVM = ns.DossierFrame.OpenForHouse(myHouse.houseId)
+Assert(allyVM ~= nil and allyVM.isEnemy == false and allyVM.houseId == myHouse.houseId, "OpenForHouse builds friendly House Dossier")
+AssertEq(#allyVM.members, 5, "Friendly House Dossier lists all 5 verified members with roles/kinship")
+
+-- Test R: LedgerFrame queries (EnemyFamilies & SameFactionHouses filtering/sorting)
+local enemyListW = ns.LedgerFrame.QueryEnemyFamilies("weekly", "")
+Assert(#enemyListW >= 2, "QueryEnemyFamilies returns catalog of enemy surnames")
+local enemyListFiltered = ns.LedgerFrame.QueryEnemyFamilies("allTime", "vex")
+AssertEq(#enemyListFiltered, 1, "Enemy search filters cleanly by surname")
+AssertEq(enemyListFiltered[1].kills, 7, "All-Time filter returns exact 7 kills for Vex")
+
+local alliedOnly = ns.LedgerFrame.QuerySameFactionHouses("ALLIED", "")
+AssertEq(#alliedOnly, 1, "Same-faction ALLIED filter returns only allied Houses")
+AssertEq(alliedOnly[1].houseId, otherHid, "ALLIED filter returns Other Bodock Clan")
+end
 
 -- ============================================================
 -- Summary
 -- ============================================================
-origPrint(string.format("FamilyLine Phase 1-4 Tests: %d passed, %d failed", passed, failed))
+origPrint(string.format("FamilyLine Phase 1-5 Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

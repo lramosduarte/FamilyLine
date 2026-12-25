@@ -2,7 +2,8 @@ local _, ns = ...
 
 ns.RegisterLocale("enUS", "English (US)", {
     ADDON_LOADED = "Loaded v%s (WoW: Forever). Type /fl help for commands.",
-    HELP_HEADER = "FamilyLine v%s commands:",
+    HELP_HEADER = "FamilyLine v%s commands (type /fl alone to open the main window):",
+    HELP_INSPECT = "  /fl inspect [Surname] - Open the Family Dossier for your target or a surname.",
     HELP_STATUS = "  /fl status - Show addon status, character identity, and database summary.",
     HELP_HOUSE = "  /fl house <found|info|rename|channel|verify|relation|role|deny|policy|pass|ally|rival|neutral> - Manage your Family House.",
     HELP_REP = "  /fl rep <Surname> - Show opposite-faction family reputation & Weekly/Monthly/All-Time kills.",
