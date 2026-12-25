@@ -39,6 +39,9 @@ World of Warcraft: Forever gives every character a native **First Name + Surname
 - **Built-in Auto-Detected Integrations (`OptionalDeps` — Zero Extra Addons Required):**
   - **HeadHunter - Wanted: Dead or Alive:** Automatically reads `HeadHunter_DB` in-memory (strictly read-only, zero SavedVariables bloat) to roll up outlaw ranks (`Ganker` → `Dead or Alive`), `Bully`/`Pack` badges, active bounties, `[WANTED]` tooltip badges, Dossier intel, and a **`WANTED Only`** filter.
   - **Questie / QuestieDB (Forever Contract v7):** Syncs active quests among verified members of your House and recursively traverses `preQuestSingle` (OR shortest branch) and `preQuestGroup` (AND) graphs to generate an ordered **Catch-Up Checklist** (with starter NPC and zone) so you can catch up to your family member's exact active quests.
+- **Interactive Visual Diagrams (`/fl` → Diagrams):**
+  - **Family Tree:** Automatically arranges verified relatives by generation (`Grandparent` → `Father`/`Mother` → `Founder`/`Spouse`/`Brother`/`Sister` → `Son`/`Daughter`), groups `Alt` characters onto their main's card (`+N Alt`), and connects kinship edges with native WoW `CreateLine()` graphics—click any card to open its Dossier.
+  - **Diplomacy & Feuds Map:** Centers your House as a Hub linked to **Allied** (cyan) and **Rival** (orange) Houses on the left and your top hostile **Enemy Families** (crimson, line thickness scaled by weekly kills + `[WANTED]` highlight) on the right.
 - **Modular Extension API (`FamilyLineAPI`):** Ships in **English (`enUS`)** by default with a clean plugin & language-pack API (`FamilyLine_Locale_*`).
 
 ---

@@ -1507,6 +1507,61 @@ Assert(#pend >= 1 and pend[#pend].fullName == "Bram Bodock", "Incoming valid JOI
 end
 
 -- ============================================================
+-- 11. Phase 7 Functional Tests (Visual Family Tree & Diplomacy Graph Layouts)
+-- ============================================================
+do
+-- Add a Father and an Alt linked to Wolwexx Bodock to exercise multi-generation + Alt grouping
+Assert(ns.House.VerifyMember("Alden Bodock", { relation = "Father", relatedTo = "Wolwexx Bodock" }), "Adds Father for Family Tree test")
+Assert(ns.House.VerifyMember("Wolalt Bodock", { relation = "Alt", relatedTo = "Wolwexx Bodock" }), "Adds Alt linked to Wolwexx Bodock")
+
+local treeLayout = ns.DiagramsTab.BuildFamilyTreeLayout(myHouse, 620, 340)
+AssertEq(treeLayout.emptyReason, nil, "Family Tree layout succeeds for populated House")
+Assert(#treeLayout.nodes >= 4, "Family Tree places primary verified members as nodes")
+Assert(#treeLayout.edges >= 3, "Family Tree builds kinship edges")
+
+local byId = {}
+for _, n in ipairs(treeLayout.nodes) do
+    byId[n.id] = n
+    Assert(n.x > 0 and n.x < 620 and n.y > 0 and n.y < 340, "Tree node '" .. n.id .. "' positioned inside canvas bounds")
+end
+AssertEq(byId["wolaltbodock"], nil, "Alt character is grouped onto main card rather than spawning a duplicate node")
+Assert(byId["wolwexxbodock"] ~= nil and byId["wolwexxbodock"].altCount == 1, "Main card aggregates altCount == 1")
+Assert(byId["wolwexxbodock"].subtitle:find("%+1 Alt") ~= nil, "Main card subtitle displays +1 Alt badge")
+Assert(byId["aldenbodock"] ~= nil and byId["marcusbodock"] ~= nil, "Father and Son nodes exist in tree")
+Assert(byId["aldenbodock"].y < byId["wolwexxbodock"].y, "Father generation placed above Founder generation")
+Assert(byId["wolwexxbodock"].y < byId["marcusbodock"].y, "Founder generation placed above Son generation")
+
+-- Diplomacy & Feud Map Layout (Hub center, Allied/Rival left, Enemy right)
+local stormHouseId = nil
+for hid, h in pairs(FamilyLineDB.houses) do
+    if h.surname == "Storm" then stormHouseId = hid end
+end
+Assert(stormHouseId ~= nil, "Found synced House Storm for RIVAL diplomacy graph test")
+Assert(ns.House.SetDiplomacy(stormHouseId, ns.House.DIPLOMACY.RIVAL), "Marks House Storm as RIVAL")
+
+local dipLayout = ns.DiagramsTab.BuildDiplomacyGraphLayout(myHouse, 620, 340)
+local hubNode, alliedNode, rivalNode, enemyNode = nil, nil, nil, nil
+for _, n in ipairs(dipLayout.nodes) do
+    if n.kind == "HUB" then hubNode = n
+    elseif n.kind == "ALLIED" then alliedNode = n
+    elseif n.kind == "RIVAL" then rivalNode = n
+    elseif n.kind == "ENEMY" and not enemyNode then enemyNode = n end
+end
+Assert(hubNode ~= nil and hubNode.x == 310 and hubNode.y == 170, "Diplomacy graph centers player House as HUB")
+Assert(alliedNode ~= nil and alliedNode.x < hubNode.x, "ALLIED House placed on left side of Diplomacy map")
+Assert(rivalNode ~= nil and rivalNode.x < hubNode.x, "RIVAL House placed on left side of Diplomacy map")
+Assert(enemyNode ~= nil and enemyNode.x > hubNode.x, "Enemy family placed on right side of Diplomacy map")
+Assert(#dipLayout.edges >= 3, "Diplomacy graph connects Hub to Allied, Rival and Enemy nodes")
+local foundScaledEnemyEdge = false
+for _, e in ipairs(dipLayout.edges) do
+    if e.label == "ENEMY" and e.thickness >= 1.5 and e.thickness <= 4.5 then
+        foundScaledEnemyEdge = true
+    end
+end
+Assert(foundScaledEnemyEdge, "Enemy feud edge thickness scales cleanly within [1.5, 4.5]")
+end
+
+-- ============================================================
 -- Summary
 -- ============================================================
 origPrint(string.format("FamilyLine Tests: %d passed, %d failed", passed, failed))

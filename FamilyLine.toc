@@ -38,6 +38,7 @@ UI\Tooltip.lua
 UI\ContextMenu.lua
 UI\DossierFrame.lua
 UI\QuestSyncTab.lua
+UI\DiagramsTab.lua
 UI\LedgerFrame.lua
 
 Bootstrap.lua

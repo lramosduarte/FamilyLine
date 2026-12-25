@@ -2,6 +2,16 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Interactive Visual Diagrams (`/fl` → Diagrams — Phase 7):**
+  - **Family Tree:** Generational kinship layout (`Grandparent` → `Father`/`Mother` → `Founder`/`Spouse`/`Brother`/`Sister` → `Son`/`Daughter`) with automatic `Alt` grouping onto main cards and clickable `CreateLine()` node graph.
+  - **Diplomacy & Feuds Map:** Center Hub for your House connected to `Allied` (cyan), same-faction `Rival` (orange), and top hostile Enemy Families (red, scaled by weekly kills + HeadHunter `[WANTED]`).
+- **Live House Invite Popup & Password Join UI:** Incoming `WHISPER` invite popup (`Accept Invite` / `Decline`), `"Join Existing House (Password)"` form, dynamic Pending Requests `Approve`/`Reject` bar, and Adler-32 verified **House Key Backup / Restore** (`FLK1;...`).
+- **Quest Sync Member Switcher:** Clickable member buttons on the `Quest Sync` tab to switch between multiple synced House members.
+- **Support Tab:** Dedicated `/fl` → `Support` tab with copyable in-game Mail character name (`Golddigger Tips` on WoW: Forever PvP).
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

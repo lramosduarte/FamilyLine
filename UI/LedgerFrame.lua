@@ -676,6 +676,14 @@ local function BuildNetworkPanel(panel)
     end
 end
 
+local function BuildDiagramsPanel(panel)
+    function panel.Refresh()
+        if ns.DiagramsTab and ns.DiagramsTab.RenderInto then
+            ns.DiagramsTab.RenderInto(panel)
+        end
+    end
+end
+
 local function BuildSupportPanel(panel)
     local icon = panel:CreateTexture(nil, "ARTWORK")
     icon:SetSize(48, 48)
@@ -743,7 +751,7 @@ local function EnsureFrame()
     end
     if not f or not f.SetSize then return nil end
 
-    f:SetSize(640, 480)
+    f:SetSize(660, 480)
     f:SetPoint("CENTER", UIParent, "CENTER", -80, 20)
     f:SetFrameStrata("MEDIUM")
     if f.SetMovable then
@@ -793,12 +801,13 @@ local function EnsureFrame()
     f.tabButtons = {}
 
     local coreTabs = {
-        { id = "myhouse",   label = "My House",          builder = BuildMyHousePanel,          w = 92 },
-        { id = "enemies",   label = "Enemy Families",    builder = BuildEnemiesPanel,          w = 114 },
-        { id = "allies",    label = "Faction & Allies",  builder = BuildAlliesPanel,           w = 114 },
-        { id = "questsync", label = "Quest Sync",        builder = BuildQuestSyncPlaceholder,  w = 94 },
-        { id = "network",   label = "Network",           builder = BuildNetworkPanel,          w = 88 },
-        { id = "support",   label = "Support",           builder = BuildSupportPanel,          w = 84 },
+        { id = "myhouse",   label = "My House",    builder = BuildMyHousePanel,         w = 84 },
+        { id = "enemies",   label = "Enemies",     builder = BuildEnemiesPanel,         w = 82 },
+        { id = "allies",    label = "Allies",      builder = BuildAlliesPanel,          w = 72 },
+        { id = "diagrams",  label = "Diagrams",    builder = BuildDiagramsPanel,        w = 86 },
+        { id = "questsync", label = "Quest Sync",  builder = BuildQuestSyncPlaceholder, w = 92 },
+        { id = "network",   label = "Network",     builder = BuildNetworkPanel,         w = 82 },
+        { id = "support",   label = "Support",     builder = BuildSupportPanel,         w = 78 },
     }
 
     local xPos = 12
