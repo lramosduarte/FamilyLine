@@ -796,6 +796,13 @@ local function BuildSupportPanel(panel)
     copyHint:SetPoint("LEFT", mailBox, "RIGHT", 10, 0)
     BindLoc(copyHint, "SUPPORT_COPY_HINT")
 
+    local fillMailBtn = CreateButton(panel, "SUPPORT_BTN_FILL_MAIL", 18, -214, 150, 24, function()
+        if ns.SupportPopup and ns.SupportPopup.FillInGameMail then
+            ns.SupportPopup.FillInGameMail(mailBox)
+        end
+    end)
+    panel.fillMailBtn = fillMailBtn
+
     function panel.Refresh()
         mailBox:SetText("Golddigger Tips")
         if mailBox.SetCursorPosition then mailBox:SetCursorPosition(0) end
@@ -982,6 +989,9 @@ function Ledger.Show(tabId)
     if not f then return false end
     f:Show()
     Ledger.SelectTab(tabId or activeTabId)
+    if ns.SupportPopup and ns.SupportPopup.RecordUse then
+        ns.SupportPopup.RecordUse()
+    end
     return true
 end
 

@@ -343,6 +343,12 @@ function Bootstrap.HandleSlashCommand(rawMsg)
         if hh then detected[#detected + 1] = hh end
         local detStr = #detected > 0 and table.concat(detected, ", ") or "none"
         ns.Print("v" .. ns.version .. " | Prefix: " .. ns.ADDON_PREFIX .. " | Detected OptionalDeps: " .. detStr)
+    elseif cmd == "support" then
+        if ns.LedgerFrame and ns.LedgerFrame.Show and UIParent then
+            ns.LedgerFrame.Show("support")
+        elseif ns.SupportPopup and ns.SupportPopup.Show then
+            ns.SupportPopup.Show(true)
+        end
     elseif cmd == "debug" then
         local settings = ns.DB.GetSettings()
         local a = arg:lower()
@@ -396,6 +402,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.Sync.Enable()
         ns.Toast.Init()
         ns.InvitePopup.Init()
+        ns.SupportPopup.Init()
         ns.Tooltip.Init()
         ns.ContextMenu.Init()
         ns.HeadhunterIngestor.Init()

@@ -415,7 +415,11 @@ end
 function Dossier.OpenForContext(ctx)
     if not ctx or not ctx.surname then return nil end
     currentCtx = ctx
-    return Dossier.Refresh()
+    local vm = Dossier.Refresh()
+    if vm and ns.SupportPopup and ns.SupportPopup.RecordUse then
+        ns.SupportPopup.RecordUse()
+    end
+    return vm
 end
 
 function Dossier.OpenForUnit(unit)

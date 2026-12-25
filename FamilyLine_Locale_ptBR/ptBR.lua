@@ -190,10 +190,17 @@ FamilyLineAPI.RegisterLocale("ptBR", "Português (Brasil)", {
     NET_DEPS_NONE = "nenhuma",
     NET_LOG_HDR = "Log de Atividades Recentes:",
 
-    -- Support Tab
+    -- Support Tab & Happy-Moment Popup
     SUPPORT_AUTHOR = "Criado por Leonardo  |  github.com/lramosduarte/FamilyLine",
     SUPPORT_BODY = "Gostando do FamilyLine?\n\nSe quiser agradecer e incentivar o desenvolvimento, aceito tips ou uma mensagem elogiando no jogo via Mail!\n\n|cffffd100Servidor:|r WoW: Forever (PvP)\n|cffffd100Personagem (Mail no jogo):|r",
     SUPPORT_COPY_HINT = "Clique e aperte Ctrl+C para copiar para o Mail",
+    SUPPORT_BTN_FILL_MAIL = "Preencher no Mail",
+    SUPPORT_MAIL_FILLED = "Destinatário preenchido no Mail: %s (WoW: Forever PvP). Obrigado!",
+    SUPPORT_MAIL_OPEN_HINT = "Abra um Correio (Mailbox) primeiro (ou aperte Ctrl+C para copiar '%s').",
+    SUPPORT_POPUP_TITLE = "Gostando do FamilyLine?",
+    SUPPORT_POPUP_BODY = "Obrigado por usar o FamilyLine!\nSe quiser incentivar o desenvolvimento, tips ou uma mensagem elogiando via Mail são sempre bem-vindos (WoW: Forever PvP):",
+    SUPPORT_POPUP_LATER = "Lembrar depois (14d)",
+    SUPPORT_POPUP_DISMISS = "Não mostrar mais",
 
     -- Dossier Frame
     DOSSIER_FAMILY_FMT = "Família %s",

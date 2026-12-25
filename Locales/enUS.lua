@@ -185,10 +185,17 @@ ns.RegisterLocale("enUS", "English (US)", {
     NET_DEPS_NONE = "none",
     NET_LOG_HDR = "Recent Activity Log:",
 
-    -- Support Tab
+    -- Support Tab & Happy-Moment Popup
     SUPPORT_AUTHOR = "Created by Leonardo  |  github.com/lramosduarte/FamilyLine",
     SUPPORT_BODY = "Enjoying FamilyLine?\n\nIf you would like to say thanks and support ongoing development, tips or a kind message via in-game Mail are always appreciated!\n\n|cffffd100Server:|r WoW: Forever (PvP)\n|cffffd100Character (in-game Mail):|r",
     SUPPORT_COPY_HINT = "Click and press Ctrl+C to copy for Mail",
+    SUPPORT_BTN_FILL_MAIL = "Fill in Mailbox",
+    SUPPORT_MAIL_FILLED = "Filled in-game Mail recipient: %s (WoW: Forever PvP). Thank you!",
+    SUPPORT_MAIL_OPEN_HINT = "Open a Mailbox first (or press Ctrl+C to copy '%s').",
+    SUPPORT_POPUP_TITLE = "Enjoying FamilyLine?",
+    SUPPORT_POPUP_BODY = "Thanks for using FamilyLine!\nIf you want to support development, tips or a kind message via in-game Mail are always appreciated (WoW: Forever PvP):",
+    SUPPORT_POPUP_LATER = "Remind Later (14d)",
+    SUPPORT_POPUP_DISMISS = "Don't Show Again",
 
     -- Dossier Frame
     DOSSIER_FAMILY_FMT = "%s Family",
