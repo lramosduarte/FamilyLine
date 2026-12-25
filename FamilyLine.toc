@@ -33,6 +33,7 @@ Integrations\ChainSolver.lua
 Integrations\QuestSync.lua
 
 UI\Toast.lua
+UI\InvitePopup.lua
 UI\Tooltip.lua
 UI\ContextMenu.lua
 UI\DossierFrame.lua

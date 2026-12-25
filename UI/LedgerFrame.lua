@@ -215,14 +215,14 @@ local function BuildMyHousePanel(panel)
     panel.headerText:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -8)
     panel.headerText:SetJustifyH("LEFT")
 
-    -- Found House form (shown when player has no House)
+    -- Found or Join House form (shown when player has no House)
     local foundBox = CreateFrame("Frame", nil, panel)
     foundBox:SetAllPoints(panel)
     panel.foundBox = foundBox
-    foundBox.nameInput = CreateLabeledInput(foundBox, "House Display Name (optional):", 14, -44, 220)
-    foundBox.chanInput = CreateLabeledInput(foundBox, "Channel Name (optional):", 14, -92, 220)
-    foundBox.passInput = CreateLabeledInput(foundBox, "Channel Password (optional):", 260, -92, 180)
-    CreateButton(foundBox, "Found Family House", 14, -144, 160, 24, function()
+    foundBox.nameInput = CreateLabeledInput(foundBox, "House Display Name (optional):", 14, -38, 220)
+    foundBox.chanInput = CreateLabeledInput(foundBox, "Channel Name (optional):", 14, -84, 220)
+    foundBox.passInput = CreateLabeledInput(foundBox, "Channel Password (optional):", 260, -84, 180)
+    CreateButton(foundBox, "Found Family House", 14, -134, 160, 24, function()
         local dn = foundBox.nameInput:GetText()
         local ch = foundBox.chanInput:GetText()
         local pw = foundBox.passInput:GetText()
@@ -235,22 +235,57 @@ local function BuildMyHousePanel(panel)
         Ledger.RefreshActiveTab()
     end)
 
+    -- Join existing House with password (flow B)
+    local joinHdr = foundBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    joinHdr:SetPoint("TOPLEFT", foundBox, "TOPLEFT", 14, -176)
+    joinHdr:SetText("Or Join an Existing House (Password):")
+    foundBox.joinHouseIdInput = CreateLabeledInput(foundBox, "House ID (e.g. Bodock#AXM9):", 14, -198, 175)
+    foundBox.joinLeaderInput = CreateLabeledInput(foundBox, "Online Leader (First Surname):", 202, -198, 185)
+    foundBox.joinPwInput = CreateLabeledInput(foundBox, "House Password:", 400, -198, 140)
+    CreateButton(foundBox, "Request Join", 14, -248, 130, 22, function()
+        local ok, err = ns.Sync.SendPasswordJoinRequest(
+            foundBox.joinHouseIdInput:GetText(),
+            foundBox.joinPwInput:GetText(),
+            foundBox.joinLeaderInput:GetText()
+        )
+        if ok then
+            ns.Print("Password join request sent! Waiting for leader response...")
+        else
+            ns.Warn("Join request failed: " .. tostring(err))
+        end
+    end)
+
+    -- Restore House Key Backup
+    local restHdr = foundBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    restHdr:SetPoint("TOPLEFT", foundBox, "TOPLEFT", 14, -286)
+    restHdr:SetText("Restore Leader Key Backup:")
+    foundBox.restoreKeyInput = CreateLabeledInput(foundBox, "Backup String (FLK1;...#checksum):", 14, -308, 400)
+    CreateButton(foundBox, "Restore Key", 426, -323, 110, 22, function()
+        local ok, res = ns.House.ImportKeyBackup(foundBox.restoreKeyInput:GetText())
+        if ok then
+            ns.Print("House key restored for " .. tostring(res) .. ".")
+            Ledger.RefreshActiveTab()
+        else
+            ns.Warn("Restore failed: " .. tostring(res))
+        end
+    end)
+
     -- Manage House panel (shown when player is in a House)
     local manageBox = CreateFrame("Frame", nil, panel)
     manageBox:SetAllPoints(panel)
     panel.manageBox = manageBox
 
     -- Row 1: Rename + Channel/Password
-    manageBox.renameInput = CreateLabeledInput(manageBox, "House Display Name:", 14, -34, 170)
-    CreateButton(manageBox, "Rename", 192, -49, 76, 20, function()
+    manageBox.renameInput = CreateLabeledInput(manageBox, "House Display Name:", 14, -32, 165)
+    CreateButton(manageBox, "Rename", 186, -47, 72, 20, function()
         local ok, err = ns.House.Rename(manageBox.renameInput:GetText())
         if not ok then ns.Warn("Rename failed: " .. tostring(err)) end
         Ledger.RefreshActiveTab()
     end)
 
-    manageBox.chanInput = CreateLabeledInput(manageBox, "Channel Name:", 282, -34, 120)
-    manageBox.chanPassInput = CreateLabeledInput(manageBox, "Channel Pass:", 412, -34, 96)
-    CreateButton(manageBox, "Save", 516, -49, 64, 20, function()
+    manageBox.chanInput = CreateLabeledInput(manageBox, "Channel Name:", 270, -32, 120)
+    manageBox.chanPassInput = CreateLabeledInput(manageBox, "Channel Pass:", 398, -32, 92)
+    CreateButton(manageBox, "Save", 498, -47, 56, 20, function()
         local cn = manageBox.chanInput:GetText()
         local cp = manageBox.chanPassInput:GetText()
         local ok, oldC, newC = ns.House.SetChannelConfig(cn, cp ~= "" and cp or nil)
@@ -266,19 +301,19 @@ local function BuildMyHousePanel(panel)
         Ledger.RefreshActiveTab()
     end)
 
-    -- Row 2: Invite Password + Verify Policy + SOS
-    manageBox.joinPassInput = CreateLabeledInput(manageBox, "House Invite Password:", 14, -80, 140)
-    CreateButton(manageBox, "Set (Approval)", 162, -95, 102, 20, function()
+    -- Row 2: Invite Password + Verify Policy + Backup Key + SOS
+    manageBox.joinPassInput = CreateLabeledInput(manageBox, "House Invite Password:", 14, -76, 125)
+    CreateButton(manageBox, "Approval", 146, -91, 74, 20, function()
         local ok, err = ns.House.SetHousePassword(manageBox.joinPassInput:GetText(), ns.House.JOIN_POLICY.PASSWORD_APPROVAL)
         if not ok then ns.Warn("Password failed: " .. tostring(err)) else ns.Print("Invite password set (Approval mode).") end
         Ledger.RefreshActiveTab()
     end)
-    CreateButton(manageBox, "Set (Auto)", 268, -95, 82, 20, function()
+    CreateButton(manageBox, "Auto", 224, -91, 56, 20, function()
         local ok, err = ns.House.SetHousePassword(manageBox.joinPassInput:GetText(), ns.House.JOIN_POLICY.PASSWORD_AUTO)
         if not ok then ns.Warn("Password failed: " .. tostring(err)) else ns.Print("Invite password set (Auto mode).") end
         Ledger.RefreshActiveTab()
     end)
-    manageBox.policyBtn = CreateButton(manageBox, "Policy: Leaders", 358, -95, 130, 20, function()
+    manageBox.policyBtn = CreateButton(manageBox, "Policy: Leaders", 286, -91, 118, 20, function()
         local h = ns.House.GetMyHouse()
         if not h then return end
         local nextPol = (h.verifyPolicy == ns.House.VERIFY_POLICY.LEADERS_ONLY)
@@ -288,16 +323,37 @@ local function BuildMyHousePanel(panel)
         if not ok then ns.Warn("Policy failed: " .. tostring(err)) end
         Ledger.RefreshActiveTab()
     end)
-    CreateButton(manageBox, "PvP SOS!", 496, -95, 84, 20, function()
+    CreateButton(manageBox, "Backup Key", 410, -91, 90, 20, function()
+        local code, err = ns.House.ExportKeyBackup()
+        if not code then
+            ns.Warn("Backup Key unavailable: " .. tostring(err))
+            return
+        end
+        manageBox.keyBackupInput:SetText(code)
+        manageBox.keyBackupInput:Show()
+        if manageBox.keyBackupInput.SetFocus then manageBox.keyBackupInput:SetFocus() end
+        if manageBox.keyBackupInput.HighlightText then manageBox.keyBackupInput:HighlightText() end
+        ns.Print("House key backup shown — press Ctrl+C to copy and store safely.")
+    end)
+    CreateButton(manageBox, "PvP SOS!", 506, -91, 80, 20, function()
         local ok, err = ns.ChatChannel.SendSOS()
         if not ok then ns.Warn("SOS failed: " .. tostring(err)) end
     end)
 
-    -- Row 3: Verify Member + Kinship Relation
-    manageBox.verNameInput = CreateLabeledInput(manageBox, "Verify Member (First Surname):", 14, -126, 175)
-    manageBox.verRelInput = CreateLabeledInput(manageBox, "Relation (Brother, Son...):", 200, -126, 135)
-    manageBox.verRelToInput = CreateLabeledInput(manageBox, "Related To (optional):", 346, -126, 145)
-    CreateButton(manageBox, "Verify", 500, -141, 80, 20, function()
+    -- Hidden-until-clicked copyable Backup Key box
+    manageBox.keyBackupInput = CreateFrame("EditBox", nil, manageBox, "InputBoxTemplate")
+    manageBox.keyBackupInput:SetSize(572, 18)
+    manageBox.keyBackupInput:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 18, -114)
+    manageBox.keyBackupInput:SetAutoFocus(false)
+    if manageBox.keyBackupInput.SetFontObject then manageBox.keyBackupInput:SetFontObject("ChatFontNormal") end
+    manageBox.keyBackupInput:SetScript("OnEscapePressed", function(self) self:ClearFocus(); self:Hide() end)
+    manageBox.keyBackupInput:Hide()
+
+    -- Row 3: Verify / Invite Member + Kinship Relation
+    manageBox.verNameInput = CreateLabeledInput(manageBox, "Member (First Surname):", 14, -134, 155)
+    manageBox.verRelInput = CreateLabeledInput(manageBox, "Relation (Brother, Son...):", 178, -134, 130)
+    manageBox.verRelToInput = CreateLabeledInput(manageBox, "Related To (optional):", 316, -134, 130)
+    CreateButton(manageBox, "Verify", 454, -149, 64, 20, function()
         local ok, res = ns.House.VerifyMember(manageBox.verNameInput:GetText(), {
             relation = manageBox.verRelInput:GetText(),
             relatedTo = manageBox.verRelToInput:GetText(),
@@ -310,12 +366,49 @@ local function BuildMyHousePanel(panel)
         end
         Ledger.RefreshActiveTab()
     end)
+    CreateButton(manageBox, "Invite", 522, -149, 64, 20, function()
+        local ok, res = ns.Sync.SendHouseInvite(manageBox.verNameInput:GetText(), {
+            relation = manageBox.verRelInput:GetText(),
+            relatedTo = manageBox.verRelToInput:GetText(),
+        })
+        if not ok then
+            ns.Warn("Invite failed: " .. tostring(res))
+        else
+            ns.Print("Sent live House invite to " .. res.targetFullName .. ".")
+            manageBox.verNameInput:SetText("")
+        end
+    end)
+
+    -- Pending Requests banner (shown dynamically when password-join requests are waiting)
+    manageBox.pendingBar = CreateFrame("Frame", nil, manageBox)
+    manageBox.pendingBar:SetSize(580, 22)
+    manageBox.pendingBar:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 14, -174)
+    manageBox.pendingText = manageBox.pendingBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    manageBox.pendingText:SetPoint("LEFT", manageBox.pendingBar, "LEFT", 0, 0)
+    manageBox.pendingApproveBtn = CreateButton(manageBox.pendingBar, "Approve", 422, 0, 74, 20, function()
+        local reqs = ns.House.GetPendingRequests()
+        if reqs[1] then
+            local ok = ns.House.ApprovePendingRequest(reqs[1].fullName, {})
+            if ok then
+                ns.Sync.SendJoinAck(reqs[1].fullName, ns.House.GetMyHouse())
+            end
+            Ledger.RefreshActiveTab()
+        end
+    end)
+    manageBox.pendingRejectBtn = CreateButton(manageBox.pendingBar, "Reject", 500, 0, 68, 20, function()
+        local reqs = ns.House.GetPendingRequests()
+        if reqs[1] then
+            ns.House.RejectPendingRequest(reqs[1].fullName)
+            Ledger.RefreshActiveTab()
+        end
+    end)
+    manageBox.pendingBar:Hide()
 
     -- Roster list
     manageBox.rosterLabel = manageBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    manageBox.rosterLabel:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 14, -172)
+    manageBox.rosterLabel:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 14, -198)
     manageBox.rosterLabel:SetText("Verified Members (click to inspect):")
-    manageBox.rows = CreateRowPool(manageBox, -190, 9, 20)
+    manageBox.rows = CreateRowPool(manageBox, -216, 8, 20)
 
     function panel.Refresh()
         local house = ns.House.GetMyHouse()
@@ -340,6 +433,14 @@ local function BuildMyHousePanel(panel)
         manageBox.policyBtn:SetText(
             house.verifyPolicy == ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER and "Policy: Any Member" or "Policy: Leaders"
         )
+
+        local reqs = ns.House.GetPendingRequests()
+        if #reqs > 0 then
+            manageBox.pendingText:SetText(string.format("|cffffcc44Pending Request (%d):|r %s", #reqs, reqs[1].fullName))
+            manageBox.pendingBar:Show()
+        else
+            manageBox.pendingBar:Hide()
+        end
 
         for i = 1, #manageBox.rows do
             local row = manageBox.rows[i]
@@ -575,6 +676,63 @@ local function BuildNetworkPanel(panel)
     end
 end
 
+local function BuildSupportPanel(panel)
+    local icon = panel:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(48, 48)
+    icon:SetPoint("TOPLEFT", panel, "TOPLEFT", 18, -18)
+    if icon.SetTexture then
+        icon:SetTexture("Interface\\AddOns\\FamilyLine\\Media\\Icon")
+    end
+
+    local hdr = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", icon, "TOPRIGHT", 14, -2)
+    hdr:SetText("FamilyLine  |cff999999v" .. ns.version .. "|r")
+
+    local author = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    author:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
+    author:SetText("Created by Leonardo  |  github.com/lramosduarte/FamilyLine")
+
+    local msg = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    msg:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -22)
+    msg:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -20, -88)
+    msg:SetJustifyH("LEFT")
+    msg:SetText(
+        "Enjoying FamilyLine?\n\n"
+        .. "If you would like to say thanks and support ongoing development, tips or a kind message via in-game Mail are always appreciated!\n\n"
+        .. "|cffffd100Server:|r WoW: Forever (PvP)\n"
+        .. "|cffffd100Character (in-game Mail):|r"
+    )
+
+    local mailBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    mailBox:SetSize(220, 22)
+    mailBox:SetPoint("TOPLEFT", msg, "BOTTOMLEFT", 4, -8)
+    mailBox:SetAutoFocus(false)
+    if mailBox.SetFontObject then mailBox:SetFontObject("ChatFontNormal") end
+    if mailBox.SetTextColor then mailBox:SetTextColor(1, 0.88, 0.35, 1) end
+    mailBox:SetText("Golddigger Tips")
+    if mailBox.SetCursorPosition then mailBox:SetCursorPosition(0) end
+    mailBox:SetScript("OnEditFocusGained", function(self)
+        self:SetText("Golddigger Tips")
+        if self.HighlightText then self:HighlightText() end
+    end)
+    mailBox:SetScript("OnTextChanged", function(self, userInput)
+        if userInput then
+            self:SetText("Golddigger Tips")
+            if self.HighlightText then self:HighlightText() end
+        end
+    end)
+    mailBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+    local copyHint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    copyHint:SetPoint("LEFT", mailBox, "RIGHT", 10, 0)
+    copyHint:SetText("Click and press Ctrl+C to copy for Mail")
+
+    function panel.Refresh()
+        mailBox:SetText("Golddigger Tips")
+        if mailBox.SetCursorPosition then mailBox:SetCursorPosition(0) end
+    end
+end
+
 local function EnsureFrame()
     if frame then return frame end
     if not CreateFrame or not UIParent then return nil end
@@ -585,7 +743,7 @@ local function EnsureFrame()
     end
     if not f or not f.SetSize then return nil end
 
-    f:SetSize(620, 470)
+    f:SetSize(640, 480)
     f:SetPoint("CENTER", UIParent, "CENTER", -80, 20)
     f:SetFrameStrata("MEDIUM")
     if f.SetMovable then
@@ -635,11 +793,12 @@ local function EnsureFrame()
     f.tabButtons = {}
 
     local coreTabs = {
-        { id = "myhouse",   label = "My House",          builder = BuildMyHousePanel },
-        { id = "enemies",   label = "Enemy Families",    builder = BuildEnemiesPanel },
-        { id = "allies",    label = "Faction & Allies",  builder = BuildAlliesPanel },
-        { id = "questsync", label = "Quest Sync",        builder = BuildQuestSyncPlaceholder },
-        { id = "network",   label = "Network & Radar",   builder = BuildNetworkPanel },
+        { id = "myhouse",   label = "My House",          builder = BuildMyHousePanel,          w = 92 },
+        { id = "enemies",   label = "Enemy Families",    builder = BuildEnemiesPanel,          w = 114 },
+        { id = "allies",    label = "Faction & Allies",  builder = BuildAlliesPanel,           w = 114 },
+        { id = "questsync", label = "Quest Sync",        builder = BuildQuestSyncPlaceholder,  w = 94 },
+        { id = "network",   label = "Network",           builder = BuildNetworkPanel,          w = 88 },
+        { id = "support",   label = "Support",           builder = BuildSupportPanel,          w = 84 },
     }
 
     local xPos = 12
@@ -651,11 +810,11 @@ local function EnsureFrame()
         t.builder(p)
         f.panels[t.id] = p
 
-        local btn = CreateButton(f, t.label, xPos, -38, 112, 22, function()
+        local btn = CreateButton(f, t.label, xPos, -38, t.w, 22, function()
             Ledger.SelectTab(t.id)
         end)
         f.tabButtons[t.id] = btn
-        xPos = xPos + 116
+        xPos = xPos + t.w + 5
     end
 
     -- Append any dynamic extension tabs registered via FamilyLineAPI.RegisterMainTab

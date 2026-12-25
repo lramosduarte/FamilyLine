@@ -673,6 +673,77 @@ function House.RejectPendingRequest(applicantFullName, actorFullName)
     return true
 end
 
+function House.GetPendingRequests()
+    local house = House.GetMyHouse()
+    if not house or not house.pendingRequests then return {} end
+    local list = {}
+    for _, req in pairs(house.pendingRequests) do
+        list[#list + 1] = req
+    end
+    table.sort(list, function(a, b) return (a.ts or 0) < (b.ts or 0) end)
+    return list
+end
+
+-- ============================================================
+-- House Key Backup / Restore (Adler-32 verified portable string)
+-- ============================================================
+function House.ExportKeyBackup()
+    local house = House.GetMyHouse()
+    local key = House.GetMySigningKey()
+    if not house or not key or key == "" then
+        return nil, "NO_HOUSE_KEY"
+    end
+    local body = "FLK1;" .. house.houseId .. ";" .. key
+    return body .. "#" .. ns.Crypto.Adler32Hex(body), nil
+end
+
+function House.ImportKeyBackup(rawCode)
+    if type(rawCode) ~= "string" then return false, "INVALID_CODE" end
+    local trimmed = rawCode:match("^%s*(.-)%s*$")
+    local body, csum = trimmed:match("^(.-)#(%x%x%x%x%x%x%x%x)$")
+    if not body or not csum then
+        return false, "BAD_FORMAT"
+    end
+    if ns.Crypto.Adler32Hex(body) ~= csum:lower() then
+        return false, "BAD_CHECKSUM"
+    end
+    local ver, houseId, signingKey = body:match("^([^;]+);([^;]+);([^;]+)$")
+    if ver ~= "FLK1" or not houseId or not signingKey or signingKey == "" then
+        return false, "BAD_PAYLOAD"
+    end
+
+    local expectedFp = ns.Crypto.DerivePublicFingerprint(signingKey)
+    local existing = House.GetHouse(houseId)
+    if existing and existing.pubFingerprint and existing.pubFingerprint ~= expectedFp then
+        return false, "KEY_FINGERPRINT_MISMATCH"
+    end
+    local sur = houseId:match("^([^#]+)#")
+    if not sur or ns.Crypto.DeriveHouseId(sur, expectedFp) ~= houseId then
+        return false, "HOUSE_ID_MISMATCH"
+    end
+
+    local cdb = ns.DB.GetCharDB()
+    cdb.myHouseId = houseId
+    cdb.housePrivateKey = signingKey
+    ns.RecordLog("HOUSE", "Restored House signing key for " .. houseId)
+    ns.FireCallback("HOUSE_KEY_RESTORED", houseId)
+    return true, houseId
+end
+
+function House.JoinFromAcceptedManifest(houseId, channelPassword)
+    if not houseId or houseId == "" then return false, "INVALID_HOUSE_ID" end
+    local cdb = ns.DB.GetCharDB()
+    cdb.myHouseId = houseId
+    if channelPassword and channelPassword ~= "" then
+        cdb.houseChannelPassword = channelPassword
+    end
+    if ns.ChatChannel and ns.ChatChannel.JoinHouseChannel then
+        ns.ChatChannel.JoinHouseChannel()
+    end
+    ns.FireCallback("HOUSE_JOINED", houseId)
+    return true, houseId
+end
+
 -- ============================================================
 -- House Diplomacy (Same Faction)
 -- ============================================================

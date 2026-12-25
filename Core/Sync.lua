@@ -563,6 +563,64 @@ function Sync.SendToPeer(extId, targetFullName, msgType, payload)
     return Sync.Enqueue("WHISPER", targetFullName, "EXT", extPayload)
 end
 
+-- ============================================================
+-- House Invite & Password-Join Wire Flows (Ring 1 WHISPER)
+-- ============================================================
+function Sync.SendHouseInvite(targetFullName, opts)
+    local inv, err = ns.House.CreateInvite(targetFullName, opts)
+    if not inv then return false, err end
+    local E = Sync.Escape
+    local payload = table.concat({
+        E(inv.inviteId),
+        E(inv.houseId),
+        E(inv.houseDisplayName),
+        E(inv.surname),
+        E(inv.relation or ""),
+        E(inv.relatedTo or ""),
+        E(inv.channelName or ""),
+    }, "|")
+    local ok, qErr = Sync.Enqueue("WHISPER", inv.targetFullName, "INVITE", payload)
+    return ok, ok and inv or qErr
+end
+
+function Sync.SendInviteAccept(invite)
+    if type(invite) ~= "table" or not invite.inviter or not invite.houseId then
+        return false, "INVALID_INVITE"
+    end
+    local E = Sync.Escape
+    local payload = table.concat({
+        E(invite.inviteId or ""),
+        E(invite.houseId),
+        E(invite.relation or ""),
+        E(invite.relatedTo or ""),
+    }, "|")
+    return Sync.Enqueue("WHISPER", invite.inviter, "INVITE_ACCEPT", payload)
+end
+
+function Sync.SendPasswordJoinRequest(houseId, password, leaderFullName)
+    if not leaderFullName or leaderFullName == "" then
+        return false, "LEADER_REQUIRED"
+    end
+    local req, err = ns.House.BuildPasswordJoinRequest(houseId, password)
+    if not req then return false, err end
+    local E = Sync.Escape
+    local payload = table.concat({
+        E(req.houseId),
+        E(req.applicantFullName),
+        E(req.nonce),
+        E(req.challenge),
+    }, "|")
+    return Sync.Enqueue("WHISPER", leaderFullName, "JOIN_REQ", payload)
+end
+
+function Sync.SendJoinAck(targetFullName, house)
+    if not targetFullName or not house then return false end
+    Sync.PushHouseManifest(house, "WHISPER", targetFullName)
+    local chanPass = ns.DB.GetCharDB().houseChannelPassword or ""
+    local payload = Sync.Escape(house.houseId) .. "|" .. Sync.Escape(chanPass)
+    return Sync.Enqueue("WHISPER", targetFullName, "JOIN_ACK", payload)
+end
+
 function Sync.BroadcastHouseUpdate(house)
     if not house then return 0 end
     local me = ns.Api.SafeUnitIdentity("player")
@@ -765,6 +823,65 @@ function Sync.OnAddonMessage(prefix, rawMessage, channel, sender, nowTs)
         if sosText ~= "" then
             ns.Print("|cffff4444[Allied SOS]|r " .. sosText)
             ns.FireCallback("ALLIED_SOS_RECEIVED", fromHouseId, sosText, cleanSender)
+        end
+    elseif msgType == "INVITE" then
+        local f = SplitFields(payload, "|")
+        if #f >= 4 then
+            local U = Sync.Unescape
+            local inv = {
+                inviteId = U(f[1]),
+                houseId = U(f[2]),
+                houseDisplayName = U(f[3]),
+                surname = U(f[4]),
+                relation = f[5] ~= "" and U(f[5]) or nil,
+                relatedTo = f[6] ~= "" and U(f[6]) or nil,
+                channelName = f[7] ~= "" and U(f[7]) or nil,
+                inviter = cleanSender,
+                ts = now,
+            }
+            ns.FireCallback("HOUSE_INVITE_RECEIVED", inv)
+        end
+    elseif msgType == "INVITE_ACCEPT" then
+        local f = SplitFields(payload, "|")
+        if #f >= 2 and ns.House then
+            local U = Sync.Unescape
+            local targetHouseId = U(f[2])
+            local myHouse = ns.House.GetMyHouse()
+            if myHouse and myHouse.houseId == targetHouseId and ns.House.CanVerify(myHouse) then
+                local ok = ns.House.VerifyMember(cleanSender, {
+                    relation = f[3] ~= "" and U(f[3]) or nil,
+                    relatedTo = f[4] ~= "" and U(f[4]) or nil,
+                })
+                if ok then
+                    Sync.SendJoinAck(cleanSender, myHouse)
+                end
+            end
+        end
+    elseif msgType == "JOIN_REQ" then
+        local f = SplitFields(payload, "|")
+        if #f >= 4 and ns.House then
+            local U = Sync.Unescape
+            local req = {
+                houseId = U(f[1]),
+                applicantFullName = cleanSender, -- Always trust WoW server-authenticated sender!
+                nonce = U(f[3]),
+                challenge = U(f[4]),
+            }
+            local ok, status = ns.House.HandlePasswordJoinRequest(req)
+            if ok and status == "AUTO_APPROVED" then
+                Sync.SendJoinAck(cleanSender, ns.House.GetMyHouse())
+            elseif ok and status == "PENDING_APPROVAL" then
+                ns.Print("New House join request from " .. cleanSender .. " (review in /fl -> My House).")
+            end
+        end
+    elseif msgType == "JOIN_ACK" then
+        local f = SplitFields(payload, "|")
+        if #f >= 1 and ns.House then
+            local U = Sync.Unescape
+            local hid = U(f[1])
+            local chanPass = f[2] and U(f[2]) or nil
+            ns.House.JoinFromAcceptedManifest(hid, chanPass)
+            ns.Print("Joined Family House " .. hid .. "!")
         end
     elseif msgType == "EXT" then
         local f = SplitFields(payload, "|")

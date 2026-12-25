@@ -1446,9 +1446,70 @@ Assert(#basicPlan.ready >= 1, "Basic mode still lists missing quests without cra
 end
 
 -- ============================================================
+-- 10. v0.2 Frente 1 Tests (Key Backup, Live Invite Popup, Password Wire Join)
+-- ============================================================
+do
+-- House Key Backup / Restore + tamper rejection
+local backupStr, bErr = ns.House.ExportKeyBackup()
+Assert(backupStr ~= nil and bErr == nil and backupStr:match("^FLK1;"), "ExportKeyBackup generates FLK1 string with checksum")
+local badBackup = backupStr:sub(1, #backupStr - 1) .. (backupStr:sub(-1) == "0" and "1" or "0")
+local okBadB, errBadB = ns.House.ImportKeyBackup(badBackup)
+AssertEq(okBadB, false, "Tampered House key backup rejected")
+AssertEq(errBadB, "BAD_CHECKSUM", "Tampered backup returns BAD_CHECKSUM")
+
+local origKey = FamilyLineCharDB.housePrivateKey
+FamilyLineCharDB.housePrivateKey = nil
+local okRest, restHid = ns.House.ImportKeyBackup(backupStr)
+Assert(okRest == true and restHid == myHouse.houseId, "ImportKeyBackup restores House signing key")
+AssertEq(FamilyLineCharDB.housePrivateKey, origKey, "Restored signing key matches original exactly")
+
+-- End-to-end Live Invite over WHISPER -> InvitePopup -> Accept -> Verify + JOIN_ACK
+ns.Sync.ClearQueue()
+sentMessages = {}
+local okInvSend, invObj = ns.Sync.SendHouseInvite("Sora Bodock", { relation = "Cousin", relatedTo = "Wolwexx Bodock" })
+Assert(okInvSend == true and invObj ~= nil, "SendHouseInvite queues WHISPER INVITE")
+ns.Sync.FlushAllForTests(tNow + 200)
+Assert(#sentMessages >= 1 and sentMessages[1].chatType == "WHISPER", "Invite transmitted over WHISPER")
+
+-- Simulate recipient receiving INVITE -> opens InvitePopup
+for i = 1, #sentMessages do
+    ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, sentMessages[i].msg, "WHISPER", "Liana Bodock", tNow + 201)
+end
+local activeInv = ns.InvitePopup.GetCurrentInvite()
+Assert(activeInv ~= nil and activeInv.houseId == myHouse.houseId and activeInv.relation == "Cousin", "Incoming INVITE opens InvitePopup with relation")
+
+ns.Sync.ClearQueue()
+sentMessages = {}
+local okAcc = ns.InvitePopup.Respond(true)
+Assert(okAcc == true, "InvitePopup.Respond(true) queues INVITE_ACCEPT")
+AssertEq(ns.InvitePopup.GetCurrentInvite(), nil, "InvitePopup dismisses after Respond")
+ns.Sync.FlushAllForTests(tNow + 202)
+
+-- Simulate leader receiving INVITE_ACCEPT from Sora Bodock -> verifies member & queues JOIN_ACK!
+for i = 1, #sentMessages do
+    ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, sentMessages[i].msg, "WHISPER", "Sora Bodock", tNow + 203)
+end
+local soraMem = ns.House.GetMember(myHouse, "Sora Bodock")
+Assert(soraMem ~= nil and soraMem.relation == "Cousin", "INVITE_ACCEPT verifies Sora Bodock with Cousin kinship")
+
+-- End-to-end Password Join over WHISPER (Approval mode -> GetPendingRequests)
+Assert(ns.House.SetHousePassword("wirePass77", ns.House.JOIN_POLICY.PASSWORD_APPROVAL), "Sets approval password for wire join test")
+local joinReqObj = ns.House.BuildPasswordJoinRequest(myHouse.houseId, "wirePass77", "Bram Bodock", "n999")
+local joinPayload = table.concat({
+    ns.Sync.Escape(joinReqObj.houseId),
+    ns.Sync.Escape(joinReqObj.applicantFullName),
+    ns.Sync.Escape(joinReqObj.nonce),
+    ns.Sync.Escape(joinReqObj.challenge),
+}, "|")
+ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, ns.Sync.PackEnvelope("JOIN_REQ", joinPayload), "WHISPER", "Bram Bodock", tNow + 210)
+local pend = ns.House.GetPendingRequests()
+Assert(#pend >= 1 and pend[#pend].fullName == "Bram Bodock", "Incoming valid JOIN_REQ queues Bram Bodock in Pending Requests")
+end
+
+-- ============================================================
 -- Summary
 -- ============================================================
-origPrint(string.format("FamilyLine Phase 1-6 Tests: %d passed, %d failed", passed, failed))
+origPrint(string.format("FamilyLine Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

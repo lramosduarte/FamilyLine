@@ -43,8 +43,17 @@ function QuestSyncTab.RenderInto(panel)
             ns.Print("Requested active quests from online House members.")
         end)
 
+        panel.memberBtns = {}
+        for i = 1, 5 do
+            local mBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+            mBtn:SetSize(110, 20)
+            mBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", 14 + (i - 1) * 114, -62)
+            mBtn:Hide()
+            panel.memberBtns[i] = mBtn
+        end
+
         panel.qsBody = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        panel.qsBody:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -68)
+        panel.qsBody:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -90)
         panel.qsBody:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, 14)
         panel.qsBody:SetJustifyH("LEFT")
         panel.qsBody:SetJustifyV("TOP")
@@ -52,6 +61,22 @@ function QuestSyncTab.RenderInto(panel)
 
     local hasQdb = ns.QuestieAdapter and ns.QuestieAdapter.IsAvailable()
     local snaps = ns.QuestSync.GetMemberSnapshots()
+
+    for i = 1, #(panel.memberBtns or {}) do
+        local btn = panel.memberBtns[i]
+        local snap = snaps[i]
+        if snap then
+            local shortName = ns.Api.SplitFullName(snap.fullName) or snap.fullName
+            btn:SetText(shortName)
+            btn:SetScript("OnClick", function()
+                selectedMemberName = snap.fullName
+                QuestSyncTab.RenderInto(panel)
+            end)
+            btn:Show()
+        else
+            btn:Hide()
+        end
+    end
 
     panel.qsHeader:SetText(string.format(
         "Family Quest Sync  |  QuestieDB: %s  |  Synced Members: %d",
