@@ -20,6 +20,7 @@ local DEFAULT_SETTINGS = {
     showUnverifiedTooltip = true,
     showHeadhunterTooltip = true,
     shareHeadhunterToHouse = false,
+    hideUnverifiedInChannel = false,
     monthlyMode = "ROLLING_30D",
 }
 

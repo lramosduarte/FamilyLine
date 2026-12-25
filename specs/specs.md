@@ -1,6 +1,6 @@
 # FamilyLine — Product & Technical Specification
 
-> **Status:** Phase 1 Complete (75/75 LuaJIT tests passing — Ready for Phase 2)  
+> **Status:** Phase 2 Complete (167/167 LuaJIT tests passing — Starting Phase 3)  
 > **Addon Name:** `FamilyLine` (Slash commands: `/fl`, `/familyline`; Sync prefix: `FamLn1`; Public API: `FamilyLineAPI`)  
 > **Target Client:** World of Warcraft: Forever (`## Interface: 16001, 16002, 16003`, 12.0/Midnight UI engine)  
 > **Default Language:** English (`enUS`) — core, docs, UI, and tests are 100% English; translations ship only as optional satellite extension addons (`FamilyLine_Locale_*`).

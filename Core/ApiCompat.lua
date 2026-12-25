@@ -250,7 +250,7 @@ function Api.IsSendThrottled(resultCode)
     return resultCode == Api.SEND_RESULT.THROTTLED or resultCode == Api.SEND_RESULT.CHANNEL_THROTTLED
 end
 
--- Custom chat channel wrappers
+-- Custom chat channel & chat filter wrappers
 function Api.JoinPermanentChannel(channelName, password)
     if JoinPermanentChannel then
         return JoinPermanentChannel(channelName, password)
@@ -277,6 +277,72 @@ function Api.GetChannelName(channelName)
         return GetChannelName(channelName)
     end
     return 0, nil
+end
+
+function Api.AddChannelToChatFrame(channelName)
+    local frame = DEFAULT_CHAT_FRAME or ChatFrame1
+    if not frame or not channelName or channelName == "" then return false end
+    if frame.AddChannel then
+        return pcall(frame.AddChannel, frame, channelName)
+    elseif ChatFrame_AddChannel then
+        return pcall(ChatFrame_AddChannel, frame, channelName)
+    end
+    return false
+end
+
+function Api.RemoveChannelFromChatFrame(channelName)
+    local frame = DEFAULT_CHAT_FRAME or ChatFrame1
+    if not frame or not channelName or channelName == "" then return false end
+    if frame.RemoveChannel then
+        return pcall(frame.RemoveChannel, frame, channelName)
+    elseif ChatFrame_RemoveChannel then
+        return pcall(ChatFrame_RemoveChannel, frame, channelName)
+    end
+    return false
+end
+
+function Api.SendChatMessage(msg, chatType, languageId, target)
+    if C_ChatInfo and C_ChatInfo.SendChatMessage then
+        return C_ChatInfo.SendChatMessage(msg, chatType, languageId, target)
+    elseif SendChatMessage then
+        return SendChatMessage(msg, chatType, languageId, target)
+    end
+    return nil
+end
+
+function Api.AddChatMessageEventFilter(event, filterFn)
+    if ChatFrame_AddMessageEventFilter then
+        ChatFrame_AddMessageEventFilter(event, filterFn)
+        return true
+    end
+    return false
+end
+
+function Api.GetZoneText()
+    if GetRealZoneText then
+        local z = Api.SafeString(GetRealZoneText())
+        if z and z ~= "" then return z end
+    end
+    if GetZoneText then
+        return Api.SafeString(GetZoneText())
+    end
+    return nil
+end
+
+function Api.GetPlayerCoords()
+    if C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition then
+        local mapId = C_Map.GetBestMapForUnit("player")
+        if mapId then
+            local pos = C_Map.GetPlayerMapPosition(mapId, "player")
+            if pos and pos.GetXY then
+                local x, y = pos:GetXY()
+                if x and y and (x > 0 or y > 0) then
+                    return { mapId = mapId, x = x, y = y }
+                end
+            end
+        end
+    end
+    return nil
 end
 
 -- Time, combat, map & timer wrappers

@@ -16,9 +16,179 @@ function Bootstrap.PrintHelp()
     local L = ns.L
     ns.Print(string.format(L.HELP_HEADER, ns.version))
     ns.Print(L.HELP_STATUS)
+    ns.Print(L.HELP_HOUSE)
+    ns.Print(L.HELP_SOS)
     ns.Print(L.HELP_DEBUG)
     ns.Print(L.HELP_LANG)
     ns.Print(L.HELP_VERSION)
+end
+
+local function HandleHouseCommand(rest)
+    local L = ns.L
+    local sub, args = (rest or ""):match("^(%S+)%s*(.-)$")
+    sub = sub and sub:lower() or "info"
+
+    if sub == "info" or sub == "" then
+        local house = ns.House.GetMyHouse()
+        if not house then
+            ns.Print(L.HOUSE_NONE)
+            return
+        end
+        local members = ns.House.GetVerifiedMembers(house.houseId)
+        ns.Print(string.format(
+            L.HOUSE_INFO,
+            house.displayName,
+            house.houseId,
+            #members,
+            house.verifyPolicy,
+            house.joinPolicy,
+            tostring(house.channelName or "none")
+        ))
+        for i = 1, #members do
+            local m = members[i]
+            local rel = m.relation and (" - " .. m.relation .. (m.relatedTo and (" of " .. m.relatedTo) or "")) or ""
+            ns.Print(string.format("  [%s] %s%s", m.role, m.fullName, rel))
+        end
+    elseif sub == "found" then
+        local a1, a2, a3 = args:match("^(%S*)%s*(%S*)%s*(%S*)$")
+        local displayName = (a1 ~= "" and a1) or nil
+        local chanName = (a2 ~= "" and a2) or nil
+        local chanPass = (a3 ~= "" and a3) or nil
+        local house, err = ns.House.Found(displayName, chanName, chanPass)
+        if not house then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(err)))
+            return
+        end
+        ns.ChatChannel.JoinHouseChannel()
+        ns.Print(string.format(L.HOUSE_FOUNDED, house.displayName, house.houseId, tostring(house.channelName)))
+    elseif sub == "rename" then
+        local newName = (args or ""):match("^%s*(.-)%s*$")
+        if newName == "" then
+            ns.Warn("Usage: /fl house rename <New Display Name>")
+            return
+        end
+        local ok, res = ns.House.Rename(newName)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_RENAMED, res, ns.House.GetMyHouse().houseId))
+    elseif sub == "channel" then
+        local chanName, chanPass = args:match("^(%S+)%s*(%S*)$")
+        if not chanName then
+            ns.Warn("Usage: /fl house channel <ChannelName> [Password]")
+            return
+        end
+        local ok, oldChan, newChan = ns.House.SetChannelConfig(chanName, (chanPass ~= "" and chanPass) or nil)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(oldChan)))
+            return
+        end
+        if oldChan and oldChan ~= "" and oldChan:lower() ~= newChan:lower() then
+            ns.Api.RemoveChannelFromChatFrame(oldChan)
+            ns.Api.LeaveChannelByName(oldChan)
+        end
+        ns.ChatChannel.JoinHouseChannel()
+        ns.Print(string.format(L.HOUSE_CHANNEL_UPDATED, newChan))
+    elseif sub == "verify" then
+        -- /fl house verify FirstName Surname [Relation] [RelatedTo...]
+        local first, sur, rel, relTo = args:match("^(%S+)%s+(%S+)%s*(%S*)%s*(.-)$")
+        if not first or not sur then
+            ns.Warn("Usage: /fl house verify FirstName Surname [Relation] [RelatedTo]")
+            return
+        end
+        local full = first .. " " .. sur
+        local ok, res = ns.House.VerifyMember(full, {
+            relation = (rel ~= "" and rel) or nil,
+            relatedTo = (relTo ~= "" and relTo) or nil,
+        })
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+            return
+        end
+        local relSuffix = res.relation and (" (" .. res.relation .. ")") or ""
+        ns.Print(string.format(L.HOUSE_VERIFIED, res.fullName, ns.House.GetMyHouse().houseId, relSuffix))
+    elseif sub == "relation" then
+        local first, sur, rel, relTo = args:match("^(%S+)%s+(%S+)%s+(%S+)%s*(.-)$")
+        if not first or not sur or not rel then
+            ns.Warn("Usage: /fl house relation FirstName Surname Relation [RelatedTo]")
+            return
+        end
+        local full = first .. " " .. sur
+        local ok, res = ns.House.SetMemberRelation(full, rel, (relTo ~= "" and relTo) or nil)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+            return
+        end
+        local ofStr = res.relatedTo and (" of " .. res.relatedTo) or ""
+        ns.Print(string.format(L.HOUSE_RELATION_SET, res.fullName, tostring(res.relation), ofStr))
+    elseif sub == "role" then
+        local first, sur, role = args:match("^(%S+)%s+(%S+)%s+(%S+)$")
+        if not first or not sur or not role then
+            ns.Warn("Usage: /fl house role FirstName Surname <PATRIARCH|ELDER|MEMBER>")
+            return
+        end
+        local ok, res = ns.House.SetMemberRole(first .. " " .. sur, role:upper())
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_ROLE_SET, res.fullName, res.role))
+    elseif sub == "deny" then
+        local first, sur, reason = args:match("^(%S+)%s+(%S+)%s*(.-)$")
+        if not first or not sur then
+            ns.Warn("Usage: /fl house deny FirstName Surname [Reason]")
+            return
+        end
+        local full = first .. " " .. sur
+        local ok, err = ns.House.MarkDenied(full, reason ~= "" and reason or nil)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(err)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_DENIED, full, ns.House.GetMyHouse().houseId))
+    elseif sub == "policy" then
+        local mode = (args or ""):lower()
+        local policy = (mode == "any") and ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER or ns.House.VERIFY_POLICY.LEADERS_ONLY
+        local ok, err = ns.House.SetVerifyPolicy(policy)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(err)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_POLICY_SET, policy))
+    elseif sub == "pass" then
+        local pw, mode = args:match("^(%S+)%s*(%S*)$")
+        if not pw then
+            ns.Warn("Usage: /fl house pass <password> [auto|approval]")
+            return
+        end
+        local jp = (mode:lower() == "auto") and ns.House.JOIN_POLICY.PASSWORD_AUTO or ns.House.JOIN_POLICY.PASSWORD_APPROVAL
+        local ok, err = ns.House.SetHousePassword(pw, jp)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(err)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_PASS_SET, jp))
+    elseif sub == "ally" or sub == "rival" or sub == "neutral" then
+        local targetId = args:match("^(%S+)$")
+        if not targetId then
+            ns.Warn("Usage: /fl house " .. sub .. " <HouseId>")
+            return
+        end
+        local map = {
+            ally = ns.House.DIPLOMACY.ALLIED,
+            rival = ns.House.DIPLOMACY.RIVAL,
+            neutral = ns.House.DIPLOMACY.NEUTRAL,
+        }
+        local ok, err = ns.House.SetDiplomacy(targetId, map[sub])
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(err)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_DIPLO_SET, targetId, map[sub]))
+    else
+        ns.Warn(string.format(L.UNKNOWN_COMMAND, "house " .. sub))
+    end
 end
 
 function Bootstrap.PrintStatus()
@@ -49,6 +219,15 @@ function Bootstrap.HandleSlashCommand(rawMsg)
         Bootstrap.PrintHelp()
     elseif cmd == "status" then
         Bootstrap.PrintStatus()
+    elseif cmd == "house" then
+        HandleHouseCommand(arg)
+    elseif cmd == "sos" then
+        local ok, res = ns.ChatChannel.SendSOS()
+        if ok then
+            ns.Print(L.SOS_SENT)
+        else
+            ns.Warn(string.format(L.SOS_FAILED, tostring(res)))
+        end
     elseif cmd == "version" then
         local qdb = (type(_G.GetLibQuestieDB) == "function") and "QuestieDB" or nil
         local hh = (type(_G.HeadHunter_DB) == "table") and "HeadHunter" or nil
@@ -101,6 +280,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.FireCallback("ADDON_INITIALIZED")
     elseif event == "PLAYER_LOGIN" then
         ns.DB.CompactEvents()
+        ns.ChatChannel.InstallFilter()
+        if ns.House.GetMyHouse() then
+            ns.ChatChannel.JoinHouseChannel()
+        end
         ns.FireCallback("PLAYER_READY")
         local me = ns.Api.SafeUnitIdentity("player")
         local qdb = (type(_G.GetLibQuestieDB) == "function") and "QuestieDB" or nil
@@ -120,3 +303,11 @@ end)
 SLASH_FAMILYLINE1 = "/fl"
 SLASH_FAMILYLINE2 = "/familyline"
 SlashCmdList["FAMILYLINE"] = Bootstrap.HandleSlashCommand
+
+SLASH_FAMILYLINECHAT1 = "/fc"
+SlashCmdList["FAMILYLINECHAT"] = function(msg)
+    local ok, err = ns.ChatChannel.SendMessage(msg)
+    if not ok then
+        ns.Warn(string.format(ns.L.HOUSE_ERROR, tostring(err)))
+    end
+end

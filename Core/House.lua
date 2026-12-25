@@ -1,0 +1,840 @@
+local _, ns = ...
+
+local House = {}
+ns.House = House
+
+House.ROLE = {
+    PATRIARCH = "PATRIARCH",
+    ELDER = "ELDER",
+    MEMBER = "MEMBER",
+}
+
+House.VERIFY_POLICY = {
+    LEADERS_ONLY = "LEADERS_ONLY",
+    ANY_VERIFIED_MEMBER = "ANY_VERIFIED_MEMBER",
+}
+
+House.JOIN_POLICY = {
+    INVITE_ONLY = "INVITE_ONLY",
+    PASSWORD_AUTO = "PASSWORD_AUTO",
+    PASSWORD_APPROVAL = "PASSWORD_APPROVAL",
+}
+
+House.DIPLOMACY = {
+    ALLIED = "ALLIED",
+    NEUTRAL = "NEUTRAL",
+    RIVAL = "RIVAL",
+}
+
+House.STATE = {
+    VERIFIED = "VERIFIED",
+    DENIED = "DENIED",
+    UNLINKED = "UNLINKED",
+}
+
+House.RELATIONS = {
+    "Father",
+    "Mother",
+    "Brother",
+    "Sister",
+    "Son",
+    "Daughter",
+    "Spouse",
+    "Cousin",
+    "Uncle",
+    "Aunt",
+    "Grandparent",
+    "Alt",
+}
+
+local MAX_RELATION_LEN = 24
+local onlineMembers = {} -- [compactKey] = lastSeenTs
+
+local function Now()
+    return ns.Api.GetServerTime()
+end
+
+local function NormalizeRelation(relation)
+    if not relation then return nil end
+    local s = tostring(relation):match("^%s*(.-)%s*$")
+    if s == "" then return nil end
+    if #s > MAX_RELATION_LEN then
+        s = s:sub(1, MAX_RELATION_LEN)
+    end
+    return s
+end
+
+local function SanitizeChannelName(name)
+    if not name then return nil end
+    local s = tostring(name):gsub("[^%w_]", "")
+    if s == "" then return nil end
+    return s:sub(1, 31)
+end
+
+local function GetActorIdentity(overrideFullName)
+    if overrideFullName and overrideFullName ~= "" then
+        local first, surname = ns.Api.SplitFullName(overrideFullName)
+        local full = ns.Api.BuildFullName(first, surname)
+        if not full then return nil end
+        return {
+            fullName = full,
+            firstName = first,
+            surname = surname,
+            surnameKey = ns.Api.NormalizeSurnameKey(surname),
+            compactKey = ns.Api.CompactName(full),
+        }
+    end
+    return ns.Api.SafeUnitIdentity("player")
+end
+
+local function IndexCharacterHouse(compactKey, fullName, surname, houseId)
+    local db = ns.DB.GetAccountDB()
+    local charRec = db.characters[compactKey]
+    if not charRec then
+        local first, sur = ns.Api.SplitFullName(fullName)
+        charRec = {
+            fullName = fullName,
+            firstName = first,
+            surname = surname or sur,
+            lastSeenTs = Now(),
+        }
+        db.characters[compactKey] = charRec
+    end
+    charRec.houseId = houseId
+end
+
+local function BumpAndSign(house, signingKey, signerFullName)
+    house.manifestVersion = (house.manifestVersion or 0) + 1
+    house.updatedAt = Now()
+    house.lastSigner = signerFullName
+    if signingKey and signingKey ~= "" then
+        house.signature = ns.Crypto.SignManifest(house, signingKey)
+    end
+end
+
+-- ============================================================
+-- Queries
+-- ============================================================
+function House.GetHouse(houseId)
+    if not houseId then return nil end
+    return ns.DB.GetAccountDB().houses[houseId]
+end
+
+function House.GetMyHouse()
+    local cdb = ns.DB.GetCharDB()
+    if not cdb.myHouseId then return nil end
+    return House.GetHouse(cdb.myHouseId)
+end
+
+function House.GetMySigningKey()
+    return ns.DB.GetCharDB().housePrivateKey
+end
+
+function House.GetMyPasswordHash()
+    return ns.DB.GetCharDB().housePasswordHash
+end
+
+function House.FindHousesBySurname(surname)
+    local key = ns.Api.NormalizeSurnameKey(surname)
+    if not key then return {} end
+    local out = {}
+    for _, h in pairs(ns.DB.GetAccountDB().houses) do
+        if ns.Api.NormalizeSurnameKey(h.surname) == key then
+            out[#out + 1] = h
+        end
+    end
+    table.sort(out, function(a, b)
+        return tostring(a.houseId) < tostring(b.houseId)
+    end)
+    return out
+end
+
+function House.GetMember(house, fullNameOrCompact)
+    if not house or not house.members or not fullNameOrCompact then return nil end
+    local key = ns.Api.CompactName(fullNameOrCompact)
+    if not key then return nil end
+    return house.members[key]
+end
+
+function House.GetCharacterVerificationState(fullName, optionalHouseId)
+    local compactKey = ns.Api.CompactName(fullName)
+    if not compactKey then return House.STATE.UNLINKED, nil, nil end
+
+    -- Check preferred House first (e.g., player's own House)
+    if optionalHouseId then
+        local h = House.GetHouse(optionalHouseId)
+        if h then
+            if h.members and h.members[compactKey] then
+                return House.STATE.VERIFIED, h.houseId, h.members[compactKey]
+            end
+            if h.denied and h.denied[compactKey] then
+                return House.STATE.DENIED, h.houseId, h.denied[compactKey]
+            end
+        end
+    end
+
+    -- Check all known Houses (verified takes precedence over denied in another House)
+    local deniedHouseId, deniedRec
+    for houseId, h in pairs(ns.DB.GetAccountDB().houses) do
+        if h.members and h.members[compactKey] then
+            return House.STATE.VERIFIED, houseId, h.members[compactKey]
+        end
+        if not deniedHouseId and h.denied and h.denied[compactKey] then
+            deniedHouseId = houseId
+            deniedRec = h.denied[compactKey]
+        end
+    end
+
+    if deniedHouseId then
+        return House.STATE.DENIED, deniedHouseId, deniedRec
+    end
+    return House.STATE.UNLINKED, nil, nil
+end
+
+function House.CanVerify(house, actorFullName)
+    if not house then return false end
+    local actor = GetActorIdentity(actorFullName)
+    if not actor or not actor.compactKey then return false end
+    local mem = house.members and house.members[actor.compactKey]
+    if not mem then return false end
+    if mem.role == House.ROLE.PATRIARCH or mem.role == House.ROLE.ELDER then
+        return true
+    end
+    if house.verifyPolicy == House.VERIFY_POLICY.ANY_VERIFIED_MEMBER and mem.role == House.ROLE.MEMBER then
+        return true
+    end
+    return false
+end
+
+function House.IsPatriarch(house, actorFullName)
+    if not house then return false end
+    local actor = GetActorIdentity(actorFullName)
+    if not actor or not actor.compactKey then return false end
+    local mem = house.members and house.members[actor.compactKey]
+    return mem ~= nil and mem.role == House.ROLE.PATRIARCH
+end
+
+function House.IsLeader(house, actorFullName)
+    if not house then return false end
+    local actor = GetActorIdentity(actorFullName)
+    if not actor or not actor.compactKey then return false end
+    local mem = house.members and house.members[actor.compactKey]
+    return mem ~= nil and (mem.role == House.ROLE.PATRIARCH or mem.role == House.ROLE.ELDER)
+end
+
+-- ============================================================
+-- Founding & Administration
+-- ============================================================
+function House.Found(displayName, channelName, channelPassword)
+    local me = ns.Api.SafeUnitIdentity("player")
+    if not me or not me.surname or me.surname == "" then
+        return nil, "SURNAME_REQUIRED"
+    end
+
+    local cdb = ns.DB.GetCharDB()
+    if cdb.myHouseId and House.GetHouse(cdb.myHouseId) then
+        return nil, "ALREADY_IN_HOUSE"
+    end
+
+    local signingKey = ns.Crypto.GenerateSecret(me.fullName .. ":" .. tostring(me.guid or ""))
+    local pubFingerprint = ns.Crypto.DerivePublicFingerprint(signingKey)
+    local houseId = ns.Crypto.DeriveHouseId(me.surname, pubFingerprint)
+    local defaultChan = SanitizeChannelName(channelName) or SanitizeChannelName("Fam" .. houseId:gsub("#", ""))
+
+    local house = {
+        houseId = houseId,
+        surname = me.surname,
+        displayName = (displayName and displayName ~= "") and displayName or ("House " .. me.surname),
+        founderKey = me.compactKey,
+        founderName = me.fullName,
+        pubFingerprint = pubFingerprint,
+        manifestVersion = 0,
+        verifyPolicy = House.VERIFY_POLICY.LEADERS_ONLY,
+        joinPolicy = House.JOIN_POLICY.INVITE_ONLY,
+        channelName = defaultChan,
+        members = {
+            [me.compactKey] = {
+                fullName = me.fullName,
+                compactKey = me.compactKey,
+                role = House.ROLE.PATRIARCH,
+                relation = "Founder",
+                relatedTo = nil,
+                verifiedBy = me.fullName,
+                verifiedAt = Now(),
+            },
+        },
+        denied = {},
+        diplomacy = {},
+        pendingRequests = {},
+        createdAt = Now(),
+    }
+
+    BumpAndSign(house, signingKey, me.fullName)
+
+    ns.DB.GetAccountDB().houses[houseId] = house
+    cdb.myHouseId = houseId
+    cdb.housePrivateKey = signingKey
+    cdb.houseChannelPassword = (channelPassword and channelPassword ~= "") and channelPassword or nil
+    IndexCharacterHouse(me.compactKey, me.fullName, me.surname, houseId)
+    House.MarkMemberOnline(me.fullName, true)
+
+    ns.FireCallback("HOUSE_UPDATED", houseId, house)
+    ns.RecordLog("HOUSE", "Founded " .. houseId .. " (" .. house.displayName .. ") ch=" .. tostring(house.channelName))
+    return house, nil
+end
+
+function House.SetVerifyPolicy(policy, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsPatriarch(house, actorFullName) then
+        return false, "PATRIARCH_ONLY"
+    end
+    if policy ~= House.VERIFY_POLICY.LEADERS_ONLY and policy ~= House.VERIFY_POLICY.ANY_VERIFIED_MEMBER then
+        return false, "INVALID_POLICY"
+    end
+    house.verifyPolicy = policy
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+function House.SetHousePassword(password, joinPolicy, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsPatriarch(house, actorFullName) then
+        return false, "PATRIARCH_ONLY"
+    end
+    if not password or password == "" then
+        ns.DB.GetCharDB().housePasswordHash = nil
+        house.joinPolicy = House.JOIN_POLICY.INVITE_ONLY
+    else
+        local jp = joinPolicy or House.JOIN_POLICY.PASSWORD_APPROVAL
+        if jp ~= House.JOIN_POLICY.PASSWORD_AUTO and jp ~= House.JOIN_POLICY.PASSWORD_APPROVAL then
+            return false, "INVALID_JOIN_POLICY"
+        end
+        ns.DB.GetCharDB().housePasswordHash = ns.Crypto.HashPassword(house.houseId, password)
+        house.joinPolicy = jp
+    end
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+function House.Rename(newDisplayName, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsPatriarch(house, actorFullName) then
+        return false, "PATRIARCH_ONLY"
+    end
+    local clean = (newDisplayName and tostring(newDisplayName):match("^%s*(.-)%s*$")) or ""
+    if clean == "" then
+        return false, "INVALID_DISPLAY_NAME"
+    end
+    if #clean > 40 then
+        clean = clean:sub(1, 40)
+    end
+    house.displayName = clean
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    ns.RecordLog("HOUSE", "Renamed " .. house.houseId .. " to '" .. clean .. "'")
+    return true, clean
+end
+
+function House.SetChannelConfig(channelName, channelPassword, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    local clean = SanitizeChannelName(channelName)
+    if not clean then return false, "INVALID_CHANNEL_NAME" end
+    local oldChannel = house.channelName
+    house.channelName = clean
+    ns.DB.GetCharDB().houseChannelPassword = (channelPassword and channelPassword ~= "") and channelPassword or nil
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    ns.RecordLog("HOUSE", string.format("Changed channel for %s: '%s' -> '%s'", house.houseId, tostring(oldChannel), clean))
+    return true, oldChannel, clean
+end
+
+-- ============================================================
+-- Member Verification, Kinship Relations & Roles
+-- ============================================================
+function House.VerifyMember(targetFullName, opts, actorFullName)
+    opts = opts or {}
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.CanVerify(house, actorFullName) then
+        return false, "NOT_AUTHORIZED"
+    end
+
+    local first, surname = ns.Api.SplitFullName(targetFullName)
+    if not first or not surname then
+        return false, "FULL_NAME_REQUIRED"
+    end
+    if ns.Api.NormalizeSurnameKey(surname) ~= ns.Api.NormalizeSurnameKey(house.surname) then
+        return false, "SURNAME_MISMATCH"
+    end
+
+    local fullName = ns.Api.BuildFullName(first, surname)
+    local compactKey = ns.Api.CompactName(fullName)
+    local actor = GetActorIdentity(actorFullName)
+    local existing = house.members[compactKey]
+
+    local role = opts.role or (existing and existing.role) or House.ROLE.MEMBER
+    if role == House.ROLE.PATRIARCH and (not existing or existing.role ~= House.ROLE.PATRIARCH) then
+        role = House.ROLE.MEMBER -- Patriarch promotion uses SetMemberRole explicitly
+    end
+    if role == House.ROLE.ELDER and not House.IsPatriarch(house, actorFullName) then
+        role = House.ROLE.MEMBER
+    end
+
+    local member = {
+        fullName = fullName,
+        compactKey = compactKey,
+        role = role,
+        relation = NormalizeRelation(opts.relation) or (existing and existing.relation) or nil,
+        relatedTo = (opts.relatedTo and opts.relatedTo ~= "") and opts.relatedTo or (existing and existing.relatedTo) or nil,
+        mainName = (opts.mainName and opts.mainName ~= "") and opts.mainName or (existing and existing.mainName) or nil,
+        verifiedBy = actor and actor.fullName or "Unknown",
+        verifiedAt = existing and existing.verifiedAt or Now(),
+    }
+
+    house.members[compactKey] = member
+    if house.denied then
+        house.denied[compactKey] = nil
+    end
+    if house.pendingRequests then
+        house.pendingRequests[compactKey] = nil
+    end
+
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    IndexCharacterHouse(compactKey, fullName, surname, house.houseId)
+
+    ns.FireCallback("MEMBER_VERIFIED", house.houseId, member)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    ns.RecordLog("HOUSE", string.format("Verified %s (%s) in %s", fullName, tostring(member.relation or "Member"), house.houseId))
+    return true, member
+end
+
+function House.SetMemberRelation(targetFullName, relation, relatedTo, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.CanVerify(house, actorFullName) then
+        return false, "NOT_AUTHORIZED"
+    end
+    local compactKey = ns.Api.CompactName(targetFullName)
+    local mem = compactKey and house.members[compactKey]
+    if not mem then return false, "MEMBER_NOT_FOUND" end
+
+    mem.relation = NormalizeRelation(relation)
+    mem.relatedTo = (relatedTo and relatedTo ~= "") and relatedTo or nil
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true, mem
+end
+
+function House.SetMemberRole(targetFullName, newRole, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsPatriarch(house, actorFullName) then
+        return false, "PATRIARCH_ONLY"
+    end
+    if newRole ~= House.ROLE.PATRIARCH and newRole ~= House.ROLE.ELDER and newRole ~= House.ROLE.MEMBER then
+        return false, "INVALID_ROLE"
+    end
+    local compactKey = ns.Api.CompactName(targetFullName)
+    local mem = compactKey and house.members[compactKey]
+    if not mem then return false, "MEMBER_NOT_FOUND" end
+
+    local actor = GetActorIdentity(actorFullName)
+    if newRole == House.ROLE.PATRIARCH then
+        -- Transfer ownership: demote current Patriarch to Elder
+        if actor and house.members[actor.compactKey] then
+            house.members[actor.compactKey].role = House.ROLE.ELDER
+        end
+    end
+    mem.role = newRole
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true, mem
+end
+
+function House.RemoveMember(targetFullName, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    local compactKey = ns.Api.CompactName(targetFullName)
+    local mem = compactKey and house.members[compactKey]
+    if not mem then return false, "MEMBER_NOT_FOUND" end
+    if mem.role == House.ROLE.PATRIARCH then
+        return false, "CANNOT_REMOVE_PATRIARCH"
+    end
+    if mem.role == House.ROLE.ELDER and not House.IsPatriarch(house, actorFullName) then
+        return false, "PATRIARCH_ONLY"
+    end
+
+    house.members[compactKey] = nil
+    local charRec = ns.DB.GetAccountDB().characters[compactKey]
+    if charRec and charRec.houseId == house.houseId then
+        charRec.houseId = nil
+    end
+
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+function House.MarkDenied(targetFullName, reason, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    local compactKey = ns.Api.CompactName(targetFullName)
+    if not compactKey then return false, "INVALID_NAME" end
+    if house.members[compactKey] and house.members[compactKey].role == House.ROLE.PATRIARCH then
+        return false, "CANNOT_DENY_PATRIARCH"
+    end
+    house.members[compactKey] = nil
+    house.denied = house.denied or {}
+    house.denied[compactKey] = {
+        fullName = targetFullName,
+        reason = reason or "Not affiliated",
+        markedAt = Now(),
+    }
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+function House.UnmarkDenied(targetFullName, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    local compactKey = ns.Api.CompactName(targetFullName)
+    if not compactKey or not house.denied or not house.denied[compactKey] then
+        return false, "NOT_DENIED"
+    end
+    house.denied[compactKey] = nil
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+-- ============================================================
+-- Direct Invite & Password-Challenge Join Flows
+-- ============================================================
+function House.CreateInvite(targetFullName, opts, actorFullName)
+    opts = opts or {}
+    local house = House.GetMyHouse()
+    if not house then return nil, "NO_HOUSE" end
+    if not House.CanVerify(house, actorFullName) then
+        return nil, "NOT_AUTHORIZED"
+    end
+    local first, surname = ns.Api.SplitFullName(targetFullName)
+    if not first or not surname then
+        return nil, "FULL_NAME_REQUIRED"
+    end
+    if ns.Api.NormalizeSurnameKey(surname) ~= ns.Api.NormalizeSurnameKey(house.surname) then
+        return nil, "SURNAME_MISMATCH"
+    end
+    local actor = GetActorIdentity(actorFullName)
+    local invite = {
+        inviteId = ns.Crypto.GenerateNonce(),
+        houseId = house.houseId,
+        houseDisplayName = house.displayName,
+        surname = house.surname,
+        targetFullName = ns.Api.BuildFullName(first, surname),
+        relation = NormalizeRelation(opts.relation),
+        relatedTo = opts.relatedTo,
+        inviter = actor and actor.fullName or "Unknown",
+        channelName = house.channelName,
+        ts = Now(),
+    }
+    ns.FireCallback("HOUSE_INVITE_CREATED", invite)
+    return invite, nil
+end
+
+function House.BuildPasswordJoinRequest(houseId, password, applicantFullName, nonce)
+    local applicant = GetActorIdentity(applicantFullName)
+    if not applicant or not applicant.surname then
+        return nil, "SURNAME_REQUIRED"
+    end
+    if not houseId or not password or password == "" then
+        return nil, "INVALID_ARGUMENT"
+    end
+    local useNonce = nonce or ns.Crypto.GenerateNonce()
+    local pwHash = ns.Crypto.HashPassword(houseId, password)
+    local challenge = ns.Crypto.ComputeChallenge(pwHash, useNonce, applicant.compactKey)
+    return {
+        houseId = houseId,
+        applicantFullName = applicant.fullName,
+        applicantCompactKey = applicant.compactKey,
+        nonce = useNonce,
+        challenge = challenge,
+        ts = Now(),
+    }, nil
+end
+
+function House.HandlePasswordJoinRequest(request, actorFullName)
+    if type(request) ~= "table" then return false, "INVALID_REQUEST" end
+    local house = House.GetMyHouse()
+    if not house or house.houseId ~= request.houseId then
+        return false, "WRONG_HOUSE"
+    end
+    if not House.CanVerify(house, actorFullName) then
+        return false, "NOT_AUTHORIZED"
+    end
+    if house.joinPolicy == House.JOIN_POLICY.INVITE_ONLY then
+        return false, "PASSWORD_JOIN_DISABLED"
+    end
+    local pwHash = House.GetMyPasswordHash()
+    if not pwHash then
+        return false, "NO_PASSWORD_CONFIGURED"
+    end
+    local first, surname = ns.Api.SplitFullName(request.applicantFullName)
+    if not surname or ns.Api.NormalizeSurnameKey(surname) ~= ns.Api.NormalizeSurnameKey(house.surname) then
+        return false, "SURNAME_MISMATCH"
+    end
+    local applicantKey = ns.Api.CompactName(request.applicantFullName)
+    if not ns.Crypto.VerifyChallenge(pwHash, request.nonce, applicantKey, request.challenge) then
+        return false, "INVALID_PASSWORD"
+    end
+
+    if house.joinPolicy == House.JOIN_POLICY.PASSWORD_AUTO then
+        local ok, member = House.VerifyMember(request.applicantFullName, { role = House.ROLE.MEMBER }, actorFullName)
+        return ok, ok and "AUTO_APPROVED" or member
+    end
+
+    house.pendingRequests = house.pendingRequests or {}
+    house.pendingRequests[applicantKey] = {
+        fullName = request.applicantFullName,
+        compactKey = applicantKey,
+        ts = Now(),
+    }
+    ns.FireCallback("HOUSE_JOIN_REQUEST", house.houseId, house.pendingRequests[applicantKey])
+    return true, "PENDING_APPROVAL"
+end
+
+function House.ApprovePendingRequest(applicantFullName, opts, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    local key = ns.Api.CompactName(applicantFullName)
+    if not key or not house.pendingRequests or not house.pendingRequests[key] then
+        return false, "REQUEST_NOT_FOUND"
+    end
+    local req = house.pendingRequests[key]
+    return House.VerifyMember(req.fullName, opts, actorFullName)
+end
+
+function House.RejectPendingRequest(applicantFullName, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.CanVerify(house, actorFullName) then
+        return false, "NOT_AUTHORIZED"
+    end
+    local key = ns.Api.CompactName(applicantFullName)
+    if not key or not house.pendingRequests or not house.pendingRequests[key] then
+        return false, "REQUEST_NOT_FOUND"
+    end
+    house.pendingRequests[key] = nil
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+-- ============================================================
+-- House Diplomacy (Same Faction)
+-- ============================================================
+function House.SetDiplomacy(targetHouseId, status, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    if not targetHouseId or targetHouseId == "" or targetHouseId == house.houseId then
+        return false, "INVALID_TARGET_HOUSE"
+    end
+    if status ~= House.DIPLOMACY.ALLIED and status ~= House.DIPLOMACY.NEUTRAL and status ~= House.DIPLOMACY.RIVAL then
+        return false, "INVALID_DIPLOMACY"
+    end
+    house.diplomacy = house.diplomacy or {}
+    if status == House.DIPLOMACY.NEUTRAL then
+        house.diplomacy[targetHouseId] = nil
+    else
+        house.diplomacy[targetHouseId] = status
+    end
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true
+end
+
+function House.GetDiplomacy(targetHouseId)
+    local house = House.GetMyHouse()
+    if not house or not targetHouseId then
+        return House.DIPLOMACY.NEUTRAL
+    end
+    return (house.diplomacy and house.diplomacy[targetHouseId]) or House.DIPLOMACY.NEUTRAL
+end
+
+-- ============================================================
+-- Remote Manifest Application (Zero-Trust Validation)
+-- ============================================================
+function House.ApplyRemoteManifest(manifest, senderFullName, isDirectFromSender)
+    if type(manifest) ~= "table" or not manifest.houseId or not manifest.surname then
+        return false, "INVALID_MANIFEST"
+    end
+    if type(manifest.pubFingerprint) ~= "string" or manifest.pubFingerprint == "" then
+        return false, "MISSING_FINGERPRINT"
+    end
+
+    -- Verify houseId binds cryptographically to (surname, pubFingerprint)
+    local expectedHouseId = ns.Crypto.DeriveHouseId(manifest.surname, manifest.pubFingerprint)
+    if expectedHouseId ~= manifest.houseId then
+        return false, "HOUSE_ID_MISMATCH"
+    end
+
+    local db = ns.DB.GetAccountDB()
+    local existing = db.houses[manifest.houseId]
+    if existing and (manifest.manifestVersion or 0) <= (existing.manifestVersion or 0) then
+        return false, "STALE_VERSION"
+    end
+    if existing and existing.pubFingerprint ~= manifest.pubFingerprint then
+        return false, "FINGERPRINT_MISMATCH"
+    end
+
+    -- If this is our own House and we hold the signing key, cryptographically verify signature!
+    local cdb = ns.DB.GetCharDB()
+    if cdb.myHouseId == manifest.houseId and cdb.housePrivateKey then
+        if not ns.Crypto.VerifyManifestSignature(manifest, cdb.housePrivateKey) then
+            return false, "INVALID_SIGNATURE"
+        end
+    elseif existing and isDirectFromSender then
+        -- Direct update from WoW server-authenticated sender: sender must be authorized in existing House
+        if not House.CanVerify(existing, senderFullName) then
+            return false, "UNAUTHORIZED_SENDER"
+        end
+    elseif not existing and isDirectFromSender and senderFullName then
+        -- Brand new House sent directly: sender must be a verified member/founder in the manifest
+        local senderKey = ns.Api.CompactName(senderFullName)
+        if not (manifest.members and senderKey and manifest.members[senderKey]) then
+            return false, "SENDER_NOT_IN_MANIFEST"
+        end
+    end
+
+    -- Deep-enough copy to avoid shared table mutation
+    local stored = {
+        houseId = manifest.houseId,
+        surname = manifest.surname,
+        displayName = manifest.displayName or ("House " .. manifest.surname),
+        founderKey = manifest.founderKey,
+        founderName = manifest.founderName,
+        pubFingerprint = manifest.pubFingerprint,
+        manifestVersion = manifest.manifestVersion or 1,
+        verifyPolicy = manifest.verifyPolicy or House.VERIFY_POLICY.LEADERS_ONLY,
+        joinPolicy = manifest.joinPolicy or House.JOIN_POLICY.INVITE_ONLY,
+        channelName = manifest.channelName,
+        signature = manifest.signature,
+        lastSigner = manifest.lastSigner,
+        updatedAt = manifest.updatedAt or Now(),
+        members = {},
+        denied = {},
+        diplomacy = {},
+        pendingRequests = existing and existing.pendingRequests or {},
+    }
+
+    if type(manifest.members) == "table" then
+        for k, m in pairs(manifest.members) do
+            stored.members[k] = {
+                fullName = m.fullName,
+                compactKey = k,
+                role = m.role or House.ROLE.MEMBER,
+                relation = m.relation,
+                relatedTo = m.relatedTo,
+                mainName = m.mainName,
+                verifiedBy = m.verifiedBy,
+                verifiedAt = m.verifiedAt,
+            }
+            IndexCharacterHouse(k, m.fullName, stored.surname, stored.houseId)
+        end
+    end
+    if type(manifest.denied) == "table" then
+        for k, d in pairs(manifest.denied) do
+            stored.denied[k] = d
+        end
+    end
+    if type(manifest.diplomacy) == "table" then
+        for k, v in pairs(manifest.diplomacy) do
+            stored.diplomacy[k] = v
+        end
+    end
+
+    db.houses[stored.houseId] = stored
+    ns.FireCallback("HOUSE_UPDATED", stored.houseId, stored)
+    return true, stored
+end
+
+-- ============================================================
+-- Roster & Online Presence Helpers (used by ExtensionAPI / Sync)
+-- ============================================================
+function House.GetVerifiedMembers(houseId)
+    local house = houseId and House.GetHouse(houseId) or House.GetMyHouse()
+    if not house or not house.members then return {} end
+    local list = {}
+    for _, m in pairs(house.members) do
+        list[#list + 1] = m
+    end
+    table.sort(list, function(a, b)
+        if a.role ~= b.role then
+            local order = { PATRIARCH = 1, ELDER = 2, MEMBER = 3 }
+            return (order[a.role] or 9) < (order[b.role] or 9)
+        end
+        return tostring(a.fullName) < tostring(b.fullName)
+    end)
+    return list
+end
+
+function House.MarkMemberOnline(fullName, isOnline)
+    local key = ns.Api.CompactName(fullName)
+    if not key then return end
+    if isOnline then
+        local wasOnline = onlineMembers[key] ~= nil
+        onlineMembers[key] = Now()
+        if not wasOnline then
+            ns.FireCallback("MEMBER_ONLINE", fullName, key)
+        end
+    else
+        onlineMembers[key] = nil
+    end
+end
+
+function House.GetOnlineMembers(houseId, maxAgeSeconds)
+    local house = houseId and House.GetHouse(houseId) or House.GetMyHouse()
+    if not house or not house.members then return {} end
+    local now = Now()
+    local ttl = maxAgeSeconds or 600
+    local list = {}
+    for key, m in pairs(house.members) do
+        local seen = onlineMembers[key]
+        if seen and (now - seen) <= ttl then
+            list[#list + 1] = m
+        end
+    end
+    table.sort(list, function(a, b)
+        return tostring(a.fullName) < tostring(b.fullName)
+    end)
+    return list
+end

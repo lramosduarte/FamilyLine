@@ -213,7 +213,66 @@ _G.C_Map = {
         if id == 9 then return "Northshire Valley" end
         return nil
     end,
+    GetBestMapForUnit = function(unit)
+        if unit == "player" then return 1434 end
+        return nil
+    end,
+    GetPlayerMapPosition = function(mapId, unit)
+        if mapId == 1434 and unit == "player" then
+            return {
+                GetXY = function() return 0.342, 0.518 end,
+            }
+        end
+        return nil
+    end,
 }
+
+_G.GetRealZoneText = function() return "Stranglethorn Vale" end
+_G.GetZoneText = function() return "Stranglethorn Vale" end
+
+-- Custom channel & chat filter mocks
+local joinedChannels = {}
+local channelPasswords = {}
+local sentChatMessages = {}
+local chatFilters = {}
+local chatFrameChannels = {}
+
+_G.DEFAULT_CHAT_FRAME = {
+    AddChannel = function(_, name)
+        chatFrameChannels[name] = true
+    end,
+    RemoveChannel = function(_, name)
+        chatFrameChannels[name] = nil
+    end,
+}
+
+_G.JoinPermanentChannel = function(name, pass)
+    joinedChannels[name] = { id = 4, name = name, pass = pass }
+    return 0
+end
+_G.SetChannelPassword = function(name, pass)
+    channelPasswords[name] = pass
+end
+_G.LeaveChannelByName = function(name)
+    joinedChannels[name] = nil
+end
+_G.GetChannelName = function(name)
+    local ch = joinedChannels[name]
+    if ch then return ch.id, ch.name end
+    return 0, nil
+end
+_G.SendChatMessage = function(msg, chatType, lang, target)
+    sentChatMessages[#sentChatMessages + 1] = {
+        msg = msg,
+        chatType = chatType,
+        lang = lang,
+        target = target,
+    }
+end
+_G.ChatFrame_AddMessageEventFilter = function(event, fn)
+    chatFilters[event] = chatFilters[event] or {}
+    chatFilters[event][#chatFilters[event] + 1] = fn
+end
 
 _G.C_Timer = {
     After = function(_, fn) fn() end,
@@ -444,9 +503,239 @@ end
 AssertEq(#FamilyLineDB.debugLog, 200, "debugLog ring buffer caps at 200 entries")
 
 -- ============================================================
+-- 5. Phase 2 Functional Tests (Crypto, House, ChatChannel)
+-- ============================================================
+
+-- Test G: Pure-Lua Crypto (NIST SHA-256, RFC HMAC-SHA256, Adler-32, Challenges & Signing)
+AssertEq(
+    ns.Crypto.SHA256(""),
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "SHA256 empty string matches NIST vector"
+)
+AssertEq(
+    ns.Crypto.SHA256("abc"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    "SHA256 'abc' matches NIST vector"
+)
+AssertEq(
+    ns.Crypto.SHA256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+    "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    "SHA256 multi-block matches NIST vector"
+)
+AssertEq(
+    ns.Crypto.HMAC("key", "The quick brown fox jumps over the lazy dog"),
+    "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+    "HMAC-SHA256 matches reference vector"
+)
+AssertEq(ns.Crypto.Adler32Hex("Wikipedia"), "11e60398", "Adler32Hex matches Wikipedia vector")
+
+local testHid = ns.Crypto.DeriveHouseId("Bodock", "deadbeef12345678")
+Assert(testHid:match("^Bodock#[A-Z2-9][A-Z2-9][A-Z2-9][A-Z2-9]$") ~= nil, "DeriveHouseId format is Surname#4base32")
+AssertEq(ns.Crypto.DeriveHouseId("bodock", "deadbeef12345678"):sub(-4), testHid:sub(-4), "DeriveHouseId code is case-insensitive on surname")
+
+-- Test H: Founding House, Separate Houses, Verification, Kinship Relations & Policies
+local myHouse, foundErr = ns.House.Found("House Bodock", "FamBodock", "secret99")
+Assert(myHouse ~= nil and foundErr == nil, "Founding a House succeeds")
+AssertEq(myHouse.surname, "Bodock", "House surname matches player surname")
+AssertEq(myHouse.manifestVersion, 1, "Initial manifestVersion is 1")
+Assert(ns.Crypto.VerifyManifestSignature(myHouse, ns.House.GetMySigningKey()), "Founded House manifest signature verifies")
+
+local dupHouse, dupErr = ns.House.Found("Duplicate")
+AssertEq(dupHouse, nil, "Cannot found a second House while already in one")
+AssertEq(dupErr, "ALREADY_IN_HOUSE", "Duplicate founding returns ALREADY_IN_HOUSE")
+
+-- Verify family member with kinship relation
+local okV1, mem1 = ns.House.VerifyMember("Liana Bodock", {
+    relation = "Sister",
+    relatedTo = "Wolwexx Bodock",
+})
+Assert(okV1 == true and mem1 ~= nil, "Patriarch verifies Sister successfully")
+AssertEq(mem1.relation, "Sister", "Kinship relation stored")
+AssertEq(mem1.relatedTo, "Wolwexx Bodock", "Kinship relatedTo stored")
+AssertEq(myHouse.manifestVersion, 2, "Manifest version incremented on verification")
+
+-- Reject surname mismatch
+local okMis, errMis = ns.House.VerifyMember("Kaelen Frost", { relation = "Brother" })
+AssertEq(okMis, false, "Rejects member with different surname")
+AssertEq(errMis, "SURNAME_MISMATCH", "Surname mismatch error code")
+
+-- Verify policy: LEADERS_ONLY vs ANY_VERIFIED_MEMBER
+local okUnauth, errUnauth = ns.House.VerifyMember("Marcus Bodock", { relation = "Brother" }, "Liana Bodock")
+AssertEq(okUnauth, false, "Regular member cannot verify under LEADERS_ONLY")
+AssertEq(errUnauth, "NOT_AUTHORIZED", "Returns NOT_AUTHORIZED under LEADERS_ONLY")
+
+Assert(ns.House.SetVerifyPolicy(ns.House.VERIFY_POLICY.ANY_VERIFIED_MEMBER), "Patriarch enables ANY_VERIFIED_MEMBER policy")
+local okByMem, mem2 = ns.House.VerifyMember("Marcus Bodock", {
+    relation = "Brother",
+    relatedTo = "Liana Bodock",
+}, "Liana Bodock")
+Assert(okByMem == true and mem2 ~= nil, "Verified member can verify newcomer under ANY_VERIFIED_MEMBER")
+AssertEq(mem2.verifiedBy, "Liana Bodock", "Records actual verifier name")
+
+-- Kinship relation update & role promotion
+Assert(ns.House.SetMemberRelation("Marcus Bodock", "Son", "Wolwexx Bodock"), "SetMemberRelation updates kinship")
+AssertEq(ns.House.GetMember(myHouse, "Marcus Bodock").relation, "Son", "Updated kinship persisted")
+Assert(ns.House.SetMemberRole("Liana Bodock", ns.House.ROLE.ELDER), "Patriarch promotes member to ELDER")
+AssertEq(ns.House.GetMember(myHouse, "Liana Bodock").role, "ELDER", "ELDER role persisted")
+
+-- Password challenge join flows (APPROVAL and AUTO)
+Assert(ns.House.SetHousePassword("myFamilyPass!", ns.House.JOIN_POLICY.PASSWORD_APPROVAL), "Sets House password with approval policy")
+local badReq = ns.House.BuildPasswordJoinRequest(myHouse.houseId, "wrongPass", "Dorian Bodock", "nonce123")
+local okBadPw, errBadPw = ns.House.HandlePasswordJoinRequest(badReq)
+AssertEq(okBadPw, false, "Rejects wrong password challenge")
+AssertEq(errBadPw, "INVALID_PASSWORD", "Returns INVALID_PASSWORD")
+
+local goodReq = ns.House.BuildPasswordJoinRequest(myHouse.houseId, "myFamilyPass!", "Dorian Bodock", "nonce456")
+local okGoodPw, statusGoodPw = ns.House.HandlePasswordJoinRequest(goodReq)
+AssertEq(okGoodPw, true, "Accepts valid password challenge")
+AssertEq(statusGoodPw, "PENDING_APPROVAL", "Queues applicant for approval under PASSWORD_APPROVAL")
+local okApprove, approvedMem = ns.House.ApprovePendingRequest("Dorian Bodock", { relation = "Cousin" })
+Assert(okApprove == true and approvedMem.relation == "Cousin", "Leader approves pending request with relation")
+
+Assert(ns.House.SetHousePassword("autoPass99", ns.House.JOIN_POLICY.PASSWORD_AUTO), "Switches to PASSWORD_AUTO")
+local autoReq = ns.House.BuildPasswordJoinRequest(myHouse.houseId, "autoPass99", "Talia Bodock", "nonce789")
+local okAuto, statusAuto = ns.House.HandlePasswordJoinRequest(autoReq)
+AssertEq(okAuto, true, "Auto-approves valid password under PASSWORD_AUTO")
+AssertEq(statusAuto, "AUTO_APPROVED", "Returns AUTO_APPROVED")
+Assert(ns.House.GetMember(myHouse, "Talia Bodock") ~= nil, "Auto-approved member is verified immediately")
+
+-- Denied / Impostor & Verification State lookup
+Assert(ns.House.MarkDenied("Fake Bodock", "Impostor"), "Leader marks namesake as DENIED")
+local stVer, hidVer = ns.House.GetCharacterVerificationState("Liana Bodock")
+AssertEq(stVer, ns.House.STATE.VERIFIED, "Verified member state is VERIFIED")
+AssertEq(hidVer, myHouse.houseId, "Verified member returns houseId")
+local stDen = ns.House.GetCharacterVerificationState("Fake Bodock")
+AssertEq(stDen, ns.House.STATE.DENIED, "Denied namesake state is DENIED")
+local stUnl = ns.House.GetCharacterVerificationState("Stranger Bodock")
+AssertEq(stUnl, ns.House.STATE.UNLINKED, "Unknown namesake state is UNLINKED")
+
+-- Separate House with the SAME surname ("Bodock") coexisting cleanly (Option B)
+local otherKey = ns.Crypto.GenerateSecret("other_bodock_house")
+local otherFp = ns.Crypto.DerivePublicFingerprint(otherKey)
+local otherHid = ns.Crypto.DeriveHouseId("Bodock", otherFp)
+local remoteManifest = {
+    houseId = otherHid,
+    surname = "Bodock",
+    displayName = "Other Bodock Clan",
+    founderKey = "otherbodock",
+    founderName = "Other Bodock",
+    pubFingerprint = otherFp,
+    manifestVersion = 1,
+    verifyPolicy = ns.House.VERIFY_POLICY.LEADERS_ONLY,
+    joinPolicy = ns.House.JOIN_POLICY.INVITE_ONLY,
+    channelName = "OtherBodock",
+    members = {
+        otherbodock = { fullName = "Other Bodock", role = "PATRIARCH", relation = "Founder" },
+    },
+    denied = {},
+    diplomacy = {},
+}
+remoteManifest.signature = ns.Crypto.SignManifest(remoteManifest, otherKey)
+local okRem, errRem = ns.House.ApplyRemoteManifest(remoteManifest, "Other Bodock", true)
+Assert(okRem == true, "Remote separate House with same surname accepted: " .. tostring(errRem))
+AssertEq(#ns.House.FindHousesBySurname("Bodock"), 2, "Two independent Bodock Houses coexist cleanly")
+
+-- Diplomacy with the other House
+Assert(ns.House.SetDiplomacy(otherHid, ns.House.DIPLOMACY.ALLIED), "Sets diplomacy to ALLIED")
+AssertEq(ns.House.GetDiplomacy(otherHid), ns.House.DIPLOMACY.ALLIED, "Diplomacy returns ALLIED")
+
+-- Zero-Trust Manifest Rejection Tests
+local tampered = {}
+for k, v in pairs(myHouse) do tampered[k] = v end
+tampered.manifestVersion = myHouse.manifestVersion + 5
+tampered.displayName = "Hacked House"
+local okTamp, errTamp = ns.House.ApplyRemoteManifest(tampered, "Attacker Bodock", false)
+AssertEq(okTamp, false, "Tampered own-House manifest rejected")
+AssertEq(errTamp, "INVALID_SIGNATURE", "Returns INVALID_SIGNATURE on tampered own-House manifest")
+
+local stale = {}
+for k, v in pairs(remoteManifest) do stale[k] = v end
+local okStale, errStale = ns.House.ApplyRemoteManifest(stale, "Other Bodock", true)
+AssertEq(okStale, false, "Stale remote manifest rejected")
+AssertEq(errStale, "STALE_VERSION", "Returns STALE_VERSION")
+
+local forgedId = {}
+for k, v in pairs(remoteManifest) do forgedId[k] = v end
+forgedId.houseId = "Bodock#ZZZZ"
+forgedId.manifestVersion = 2
+local okForged, errForged = ns.House.ApplyRemoteManifest(forgedId, "Other Bodock", true)
+AssertEq(okForged, false, "Forged houseId mismatch rejected")
+AssertEq(errForged, "HOUSE_ID_MISMATCH", "Returns HOUSE_ID_MISMATCH")
+
+local unauthUpdate = {}
+for k, v in pairs(remoteManifest) do unauthUpdate[k] = v end
+unauthUpdate.manifestVersion = 2
+local okUnauthRem, errUnauthRem = ns.House.ApplyRemoteManifest(unauthUpdate, "Random Bodock", true)
+AssertEq(okUnauthRem, false, "Direct update from unauthorized sender rejected")
+AssertEq(errUnauthRem, "UNAUTHORIZED_SENDER", "Returns UNAUTHORIZED_SENDER")
+
+-- ExtensionAPI House member helpers now return live House data
+AssertEq(#FamilyLineAPI.GetVerifiedHouseMembers(), 5, "FamilyLineAPI.GetVerifiedHouseMembers returns all 5 verified members")
+
+-- Test I: Family Chat Channel (auto-join, password restore, badges, impostor suppression, PvP SOS)
+local okJoin, chId = ns.ChatChannel.JoinHouseChannel()
+Assert(okJoin == true and chId == 4, "JoinHouseChannel joins native custom channel")
+Assert(chatFrameChannels["FamBodock"] == true, "JoinHouseChannel subscribes DEFAULT_CHAT_FRAME to House channel")
+AssertEq(channelPasswords["FamBodock"], "secret99", "Leader auto-restores custom channel password on join")
+
+-- /fc quick family chat shortcut
+SlashCmdList["FAMILYLINECHAT"]("Hello via /fc!")
+AssertEq(sentChatMessages[#sentChatMessages].msg, "Hello via /fc!", "/fc sends message to House channel")
+AssertEq(sentChatMessages[#sentChatMessages].target, 4, "/fc targets House channel ID")
+
+Assert(ns.ChatChannel.InstallFilter(), "Installs CHAT_MSG_CHANNEL filter")
+local supPat, msgPat = ns.ChatChannel.FilterMessage(nil, "CHAT_MSG_CHANNEL", "Hello fam!", "Wolwexx Bodock", nil, "4. FamBodock", nil, nil, nil, 4, "FamBodock")
+AssertEq(supPat, false, "Patriarch message passes filter")
+Assert(msgPat:find("%[Patriarch%]") and msgPat:find("Hello fam!"), "Patriarch badge prepended")
+
+local supVer, msgVer = ns.ChatChannel.FilterMessage(nil, "CHAT_MSG_CHANNEL", "On my way!", "Liana Bodock", nil, "4. FamBodock", nil, nil, nil, 4, "FamBodock")
+AssertEq(supVer, false, "Elder message passes filter")
+Assert(msgVer:find("%[Elder%]"), "Elder badge prepended")
+Assert(#FamilyLineAPI.GetOnlineHouseMembers() >= 2, "Speaking in House channel marks verified member online")
+
+local supDen = ns.ChatChannel.FilterMessage(nil, "CHAT_MSG_CHANNEL", "Spam!", "Fake Bodock", nil, "4. FamBodock", nil, nil, nil, 4, "FamBodock")
+AssertEq(supDen, true, "Denied impostor message suppressed in House channel")
+
+local supOther = ns.ChatChannel.FilterMessage(nil, "CHAT_MSG_CHANNEL", "WTS wool", "Fake Bodock", nil, "1. Trade", nil, nil, nil, 1, "Trade")
+AssertEq(supOther, false, "Filter never touches unrelated channels like Trade")
+
+FamilyLineDB.settings.hideUnverifiedInChannel = true
+local supStr = ns.ChatChannel.FilterMessage(nil, "CHAT_MSG_CHANNEL", "Who are you?", "Stranger Bodock", nil, "4. FamBodock", nil, nil, nil, 4, "FamBodock")
+AssertEq(supStr, true, "Unverified namesake suppressed when hideUnverifiedInChannel=true")
+FamilyLineDB.settings.hideUnverifiedInChannel = false
+
+-- PvP SOS broadcast
+local sosEventPayload = nil
+ns.RegisterCallback("HOUSE_SOS_SENT", function(payload) sosEventPayload = payload end)
+local okSos, sosText = ns.ChatChannel.SendSOS()
+Assert(okSos == true, "SendSOS succeeds against enemy target")
+Assert(sosText:find("%[SOS%]") and sosText:find("Kaelen Frost") and sosText:find("Stranglethorn Vale") and sosText:find("34.2, 51.8"), "SOS includes attacker, zone and coordinates")
+AssertEq(sentChatMessages[#sentChatMessages].target, 4, "SOS sent to House custom channel ID")
+Assert(sosEventPayload ~= nil and sosEventPayload.houseId == myHouse.houseId, "HOUSE_SOS_SENT callback fired for Allied relay")
+
+-- Slash commands for Phase 2 (including rename & channel switch)
+printedLines = {}
+SlashCmdList["FAMILYLINE"]("house info")
+Assert(#printedLines >= 2 and printedLines[1]:find("House Bodock") ~= nil, "/fl house info displays House roster")
+
+local okRen, newDisplay = ns.House.Rename("Clan Bodock")
+Assert(okRen == true and newDisplay == "Clan Bodock", "Patriarch can rename House displayName")
+AssertEq(myHouse.displayName, "Clan Bodock", "Updated displayName persisted")
+Assert(ns.Crypto.VerifyManifestSignature(myHouse, ns.House.GetMySigningKey()), "Manifest signature stays valid after rename")
+local okRenUnauth, errRenUnauth = ns.House.Rename("Hacked", "Liana Bodock")
+AssertEq(okRenUnauth, false, "Non-Patriarch cannot rename House")
+AssertEq(errRenUnauth, "PATRIARCH_ONLY", "Rename returns PATRIARCH_ONLY for Elder")
+
+SlashCmdList["FAMILYLINE"]("house channel FamBodockNew newpass42")
+AssertEq(myHouse.channelName, "FamBodockNew", "/fl house channel updates channel name")
+Assert(joinedChannels["FamBodock"] == nil, "Left previous House channel on switch")
+Assert(joinedChannels["FamBodockNew"] ~= nil, "Joined new House channel on switch")
+AssertEq(channelPasswords["FamBodockNew"], "newpass42", "Applied new password to switched House channel")
+
+-- ============================================================
 -- Summary
 -- ============================================================
-origPrint(string.format("FamilyLine Phase 1 Tests: %d passed, %d failed", passed, failed))
+origPrint(string.format("FamilyLine Phase 1+2 Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

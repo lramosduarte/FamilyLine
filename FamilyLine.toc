@@ -16,6 +16,9 @@ Locales\enUS.lua
 
 Core\ApiCompat.lua
 Core\Database.lua
+Core\Crypto.lua
+Core\House.lua
+Core\ChatChannel.lua
 Core\ExtensionAPI.lua
 
 Bootstrap.lua
