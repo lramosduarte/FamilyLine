@@ -20,6 +20,7 @@ function Bootstrap.PrintHelp()
     ns.Print(L.HELP_REP)
     ns.Print(L.HELP_LOGKILL)
     ns.Print(L.HELP_RATE)
+    ns.Print(L.HELP_SYNC)
     ns.Print(L.HELP_SOS)
     ns.Print(L.HELP_DEBUG)
     ns.Print(L.HELP_LANG)
@@ -286,6 +287,16 @@ function Bootstrap.HandleSlashCommand(rawMsg)
         else
             ns.Warn(string.format(L.RATE_ERR, targetKey, tostring(res)))
         end
+    elseif cmd == "sync" then
+        local target = (arg or ""):match("^%s*(.-)%s*$")
+        ns.Sync.TriggerManualSync(target ~= "" and target or nil)
+        ns.Print(string.format(
+            L.SYNC_STATUS,
+            ns.Sync.GetPeerCount(),
+            ns.Sync.stats.sentPackets,
+            ns.Sync.stats.receivedMessages,
+            ns.Sync.GetQueueLength()
+        ))
     elseif cmd == "sos" then
         local ok, res = ns.ChatChannel.SendSOS()
         if ok then
@@ -347,6 +358,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.DB.CompactEvents()
         ns.ChatChannel.InstallFilter()
         ns.Tracker.Enable()
+        ns.Sync.Enable()
         ns.Toast.Init()
         if ns.House.GetMyHouse() then
             ns.ChatChannel.JoinHouseChannel()

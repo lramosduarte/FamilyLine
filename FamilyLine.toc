@@ -21,6 +21,7 @@ Core\House.lua
 Core\ChatChannel.lua
 Core\Reputation.lua
 Core\Tracker.lua
+Core\Sync.lua
 Core\ExtensionAPI.lua
 
 UI\Toast.lua

@@ -966,9 +966,186 @@ SlashCmdList["FAMILYLINE"]("rep Frost")
 Assert(#printedLines >= 1 and printedLines[1]:find("Frost Family") ~= nil, "/fl rep Frost prints enemy family ledger")
 
 -- ============================================================
+-- 7. Phase 4 Functional Tests (3-Ring P2P Mesh Sync)
+-- ============================================================
+
+-- Test M: Escaping, Envelope Framing, Adler-32 Tamper Check & Out-of-Order Chunk Reassembly
+local tricky = "A|B;C=D,E:F#G%H"
+AssertEq(ns.Sync.Unescape(ns.Sync.Escape(tricky)), tricky, "Escape/Unescape roundtrip preserves all delimiters")
+
+local env = ns.Sync.PackEnvelope("HELLO", "1|deadbeef|12345|Bodock#AXM9|1")
+local mType, mPay, mErr = ns.Sync.UnpackEnvelope(env)
+AssertEq(mErr, nil, "Valid envelope unpacks without error")
+AssertEq(mType, "HELLO", "UnpackEnvelope extracts msgType")
+AssertEq(mPay, "1|deadbeef|12345|Bodock#AXM9|1", "UnpackEnvelope extracts payload")
+
+local badEnv = env:sub(1, #env - 1) .. (env:sub(-1) == "a" and "b" or "a")
+local _, _, badErr = ns.Sync.UnpackEnvelope(badEnv)
+AssertEq(badErr, "BAD_CHECKSUM", "Tampered envelope rejected with BAD_CHECKSUM")
+
+-- Multi-chunk splitting & out-of-order reassembly
+local bigPayload = string.rep("Alpha|Beta;Gamma,", 35) -- > 500 bytes -> multiple 210B chunks
+local bigEnv = ns.Sync.PackEnvelope("EXT", bigPayload)
+local chunks, cErr = ns.Sync.ChunkEnvelope(bigEnv)
+Assert(cErr == nil and chunks ~= nil and #chunks >= 3, "Large envelope splits into >= 3 chunks")
+for i = 1, #chunks do
+    Assert(#chunks[i] <= ns.Sync.CHUNK_SIZE, "Chunk #" .. i .. " respects 210-byte max size")
+end
+
+-- Feed chunks out of order (last, first, middle...)
+local reOut, reDone = ns.Sync.ReassembleChunk("peerone", chunks[#chunks], tNow)
+AssertEq(reDone, false, "First out-of-order chunk does not complete reassembly")
+for i = 1, #chunks - 1 do
+    reOut, reDone = ns.Sync.ReassembleChunk("peerone", chunks[i], tNow)
+end
+AssertEq(reDone, true, "All chunks received completes reassembly")
+AssertEq(reOut, bigEnv, "Out-of-order reassembly reproduces exact original envelope")
+
+-- Test N: Invariant enforcement (CHANNEL blocked) + Lockdown/Throttle Backoff
+ns.Sync.ClearQueue()
+local okChBlock, errChBlock = ns.Sync.Enqueue("CHANNEL", 1, "HELLO", "x")
+AssertEq(okChBlock, false, "Sync.Enqueue refuses CHANNEL chatType")
+AssertEq(errChBlock, "CHANNEL_BLOCKED", "Returns CHANNEL_BLOCKED")
+
+sentMessages = {}
+nextSendCode = 11 -- LOCKDOWN
+ns.Sync.Enqueue("WHISPER", "Liana Bodock", "HELLO", "1|abcd|0||0")
+local sentLock = ns.Sync.FlushQueue(tNow)
+AssertEq(sentLock, 0, "Lockdown (11) halts flush and keeps item queued")
+AssertEq(ns.Sync.GetQueueLength(), 1, "Failed lockdown item stays at head of queue")
+Assert(ns.Sync.stats.lockdownBackoffs >= 1, "Lockdown backoff counter incremented")
+
+nextSendCode = 0
+local sentAfterBackoff = ns.Sync.FlushQueue(tNow + 15)
+AssertEq(sentAfterBackoff, 1, "Queue resumes cleanly after lockdown backoff window")
+AssertEq(ns.Sync.GetQueueLength(), 0, "Queue drained after successful retry")
+
+-- Test O: End-to-End Incoming Wire Handling (House Manifest, PvP Event, Same-Faction Rating, SOS, EXT)
+local syncKey = ns.Crypto.GenerateSecret("synced_house_key")
+local syncFp = ns.Crypto.DerivePublicFingerprint(syncKey)
+local syncHid = ns.Crypto.DeriveHouseId("Storm", syncFp)
+local stormHouse = {
+    houseId = syncHid,
+    surname = "Storm",
+    displayName = "House Storm",
+    founderKey = "elenaStorm",
+    founderName = "Elena Storm",
+    pubFingerprint = syncFp,
+    manifestVersion = 1,
+    verifyPolicy = ns.House.VERIFY_POLICY.LEADERS_ONLY,
+    joinPolicy = ns.House.JOIN_POLICY.INVITE_ONLY,
+    channelName = "FamStorm",
+    members = {
+        elenastorm = { fullName = "Elena Storm", role = "PATRIARCH", relation = "Founder", verifiedBy = "Elena Storm", verifiedAt = tNow },
+    },
+    denied = {},
+    diplomacy = {},
+}
+stormHouse.signature = ns.Crypto.SignManifest(stormHouse, syncKey)
+local stormEnv = ns.Sync.PackEnvelope("HOUSE", ns.Sync.SerializeHouseManifest(stormHouse))
+local stormChunks = ns.Sync.ChunkEnvelope(stormEnv)
+for i = 1, #stormChunks do
+    ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, stormChunks[i], "WHISPER", "Elena Storm", tNow)
+end
+Assert(ns.House.GetHouse(syncHid) ~= nil, "Chunked HOUSE manifest over WHISPER applied to FamilyLineDB.houses")
+AssertEq(ns.House.GetHouse(syncHid).displayName, "House Storm", "Synced House displayName matches")
+Assert(FamilyLineDB.peers["elenastorm"] ~= nil, "Incoming sync message registers sender in Ring 3 peer cache")
+
+-- Incoming PvP event over wire
+local pvpSer = ns.Sync.SerializePvPEvent({
+    id = "wire_pvp_001",
+    ts = tNow - 120,
+    kind = "PVP_KILL_BY_ENEMY",
+    surname = "Darkfang",
+    killer = "Rex Darkfang",
+    victim = "Elena Storm",
+    zone = "Tanaris",
+    reporter = "Elena Storm",
+    againstMyHouse = false,
+    tags = { "KoS", "Ganker" },
+})
+ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, ns.Sync.PackEnvelope("PVP", pvpSer), "WHISPER", "Elena Storm", tNow)
+local dfLedger = ns.Reputation.GetEnemyLedger("Darkfang", tNow)
+Assert(dfLedger ~= nil and dfLedger.weekly.killsAgainstFaction == 1, "Incoming PVP wire packet updates enemy family weekly ledger")
+
+-- Incoming Same-Faction Rating over wire
+local rateSer = ns.Sync.SerializeRating(syncHid, {
+    author = "Elena Storm",
+    sentiment = 1,
+    ts = tNow,
+    tags = { "ReliableDungeon", "Helpful" },
+})
+ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, ns.Sync.PackEnvelope("RATE", rateSer), "WHISPER", "Elena Storm", tNow)
+local stormRep = ns.Reputation.GetSameFactionSummary(syncHid)
+Assert(stormRep ~= nil and stormRep.uniqueAuthors == 1 and stormRep.score > 0, "Incoming RATE wire packet updates same-faction trust")
+
+-- Ring 1 Extension Sync Bus (SendToHouse -> WHISPER -> EXT handler dispatch)
+local extReceived = nil
+FamilyLineAPI.RegisterSyncHandler("questsync", function(sender, msgType, payload)
+    extReceived = sender .. "|" .. msgType .. "|" .. payload
+end)
+ns.Sync.ClearQueue()
+sentMessages = {}
+ns.House.MarkMemberOnline("Liana Bodock", true)
+local okExtSend, extCount = FamilyLineAPI.SendToHouse("questsync", "STATE", "rev=3;q=7:1/8")
+Assert(okExtSend == true and extCount >= 1, "FamilyLineAPI.SendToHouse queues WHISPER EXT payload to online House members")
+ns.Sync.FlushAllForTests(tNow + 20)
+Assert(#sentMessages >= 1 and sentMessages[1].chatType == "WHISPER", "Ring 1 SendToHouse transmits over WHISPER")
+
+-- Deliver that exact wire message on receiver side (simulating Liana sending back)
+for i = 1, #sentMessages do
+    ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, sentMessages[i].msg, "WHISPER", "Liana Bodock", tNow + 20)
+end
+AssertEq(extReceived, "Liana Bodock|STATE|rev=3;q=7:1/8", "Extension sync handler received reassembled EXT payload")
+
+-- Ring 1 Allied SOS Relay
+ns.Sync.TouchPeer("Other Bodock", tNow)
+ns.Sync.ClearQueue()
+sentMessages = {}
+local alliedRelayed = ns.Sync.RelaySOS({ houseId = myHouse.houseId, text = "[SOS] Test backup in STV!" })
+Assert(alliedRelayed >= 1, "RelaySOS queues WHISPER SOS to known peer in ALLIED House")
+ns.Sync.FlushAllForTests(tNow + 25)
+local alliedSosHit = nil
+ns.RegisterCallback("ALLIED_SOS_RECEIVED", function(hid, text, sender)
+    alliedSosHit = hid .. "|" .. sender .. "|" .. text
+end)
+for i = 1, #sentMessages do
+    ns.Sync.OnAddonMessage(ns.ADDON_PREFIX, sentMessages[i].msg, "WHISPER", "Other Bodock", tNow + 25)
+end
+Assert(alliedSosHit ~= nil and alliedSosHit:find("Test backup in STV") ~= nil, "Incoming Allied SOS triggers ALLIED_SOS_RECEIVED")
+
+-- Anti-flood check: HeadHunter-sourced events excluded from SendDeltaToPeer
+ns.Sync.ClearQueue()
+sentMessages = {}
+ns.Sync.SendDeltaToPeer("Elena Storm", 0)
+ns.Sync.FlushAllForTests(tNow + 30)
+local leakedHH = false
+for i = 1, #sentMessages do
+    if sentMessages[i].msg:find("Victim99") then
+        leakedHH = true
+    end
+end
+AssertEq(leakedHH, false, "HeadHunter-sourced events are NOT flooded over P2P delta sync")
+
+-- Ring 3 Gossip Tick + Per-Peer Cooldown
+ns.Sync.ClearQueue()
+local okG1, peerG1 = ns.Sync.GossipTick(tNow + 1000)
+Assert(okG1 == true and peerG1 ~= nil, "Ring 3 GossipTick selects eligible peer and sends HELLO")
+-- Immediate second gossip tick after syncing all peers should respect 15m cooldown
+for _, p in pairs(FamilyLineDB.peers) do p.lastSyncedTs = tNow + 1000 end
+local okG2, errG2 = ns.Sync.GossipTick(tNow + 1060)
+AssertEq(okG2, false, "Ring 3 GossipTick respects per-peer cooldown")
+AssertEq(errG2, "NO_ELIGIBLE_PEER", "Returns NO_ELIGIBLE_PEER during cooldown")
+
+-- /fl sync slash command
+printedLines = {}
+SlashCmdList["FAMILYLINE"]("sync")
+Assert(#printedLines >= 1 and printedLines[1]:find("Sync triggered") ~= nil, "/fl sync triggers sync and prints network stats")
+
+-- ============================================================
 -- Summary
 -- ============================================================
-origPrint(string.format("FamilyLine Phase 1-3 Tests: %d passed, %d failed", passed, failed))
+origPrint(string.format("FamilyLine Phase 1-4 Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end
