@@ -1230,9 +1230,225 @@ AssertEq(alliedOnly[1].houseId, otherHid, "ALLIED filter returns Other Bodock Cl
 end
 
 -- ============================================================
+-- 9. Phase 6 Functional Tests (HeadHunter & QuestieDB QuestSync)
+-- ============================================================
+do
+-- Test S: HeadHunter Read-Only Adapter, Surname Rollup, Dedup & WANTED Filtering
+_G.HeadHunter_DB = {
+    schemaVersion = 7,
+    homes = {
+        ["forever|6934"] = {
+            reports = {
+                ["rep_1"] = { t = tNow - 300, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Lowbie One", level = 42, faction = "Horde" }, assists = { "A1", "A2" }, mapID = 9 },
+                ["rep_2"] = { t = tNow - 240, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Lowbie Two", level = 44, faction = "Horde" }, mapID = 9 },
+                ["rep_3"] = { t = tNow - 180, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Ally Three", level = 58, faction = "Horde" }, mapID = 9 },
+                ["rep_4"] = { t = tNow - 120, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Ally Four", level = 59, faction = "Horde" }, mapID = 9 },
+                ["rep_5"] = { t = tNow - 60,  killer = { key = "Grom Blade", level = 60 }, victim = { key = "Liana Bodock", level = 60, faction = "Horde" }, mapID = 9 },
+                ["rep_6"] = { t = tNow - 30,  killer = { key = "Grom Blade", level = 60 }, victim = { key = "Ally Six", level = 55, faction = "Horde" }, mapID = 9 },
+            },
+            posters = {
+                ["p_1"] = { id = "p_1", target = "Mira Blade", gold = 500000, ["until"] = tNow + 3600 },
+            },
+        },
+    },
+}
+
+Assert(ns.HeadhunterAdapter.IsAvailable(), "HeadhunterAdapter auto-detects HeadHunter_DB")
+local okHH1, repCount1, famCount1 = ns.HeadhunterIngestor.RunScan(tNow)
+Assert(okHH1 == true, "HeadhunterIngestor.RunScan succeeds")
+AssertEq(repCount1, 6, "Indexes all 6 HeadHunter reports for Blade family in-memory")
+AssertEq(famCount1, 1, "Rolls reports into 1 Blade family summary")
+
+-- Re-running RunScan is idempotent and does NOT bloat FamilyLineDB.events!
+local okHH2, repCount2 = ns.HeadhunterIngestor.RunScan(tNow)
+Assert(okHH2 == true and repCount2 == 6, "Second HeadHunter scan is idempotent")
+local clonedHH = 0
+for _, ev in pairs(FamilyLineDB.events) do
+    if ev.source == "headhunter" then clonedHH = clonedHH + 1 end
+end
+AssertEq(clonedHH, 0, "HeadHunter reports are NOT duplicated into SavedVariables FamilyLineDB.events")
+
+local gromIntel = ns.HeadhunterAdapter.GetPlayerIntel("Grom Blade")
+Assert(gromIntel ~= nil and gromIntel.isWanted == true, "Grom Blade flagged WANTED (>=5 kills)")
+AssertEq(gromIntel.rank, "ganker", "Grom Blade has HeadHunter 'ganker' rank (6 kills)")
+Assert(gromIntel.bullyKills >= 2, "Detects HeadHunter Bully kills (Lv60 vs Lv42/44)")
+Assert(gromIntel.packKills >= 1, "Detects HeadHunter Pack kills (2+ assists)")
+
+local bladeSum = ns.HeadhunterAdapter.GetFamilyWantedSummary("Blade")
+Assert(bladeSum ~= nil and bladeSum.isWanted == true, "Blade family rolled up as WANTED")
+AssertEq(bladeSum.wantedCount, 2, "Counts both Grom Blade (outlaw) and Mira Blade (bounty poster)")
+AssertEq(bladeSum.activeBounties, 1, "Tracks active bounty poster on Mira Blade")
+
+local bladeLedger = ns.Reputation.GetEnemyLedger("Blade", tNow)
+Assert(bladeLedger ~= nil and bladeLedger.weekly.killsAgainstFaction == 6, "HeadHunter reports populate Blade weekly ledger")
+AssertEq(bladeLedger.weekly.killsAgainstMyHouse, 1, "HeadHunter report killing Liana Bodock increments killsAgainstMyHouse")
+
+local gromTip = ns.Tooltip.BuildLines({ fullName = "Grom Blade", firstName = "Grom", surname = "Blade", isEnemy = true })
+Assert(#gromTip >= 1 and gromTip[1].left:find("%[WANTED%]") ~= nil, "Tooltip automatically displays [WANTED] from HeadHunter integration")
+
+local wantedList = ns.LedgerFrame.QueryEnemyFamilies("weekly", "", true, "wanted")
+local foundBladeWanted = false
+for i = 1, #wantedList do
+    if wantedList[i].surname == "Blade" then foundBladeWanted = true end
+end
+Assert(foundBladeWanted, "LedgerFrame wantedOnly filter returns HeadHunter WANTED Blade family")
+
+-- Multi-sort & Pagination tests
+local byName = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", false, "name")
+Assert(#byName >= 3 and byName[1].surname:lower() <= byName[2].surname:lower(), "Sort 'name' orders enemy families A-Z")
+local byRecent = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", false, "recent")
+Assert(#byRecent >= 2 and byRecent[1].lastEventTs >= byRecent[2].lastEventTs, "Sort 'recent' orders enemy families by newest activity")
+local byScore = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", false, "score")
+Assert(#byScore >= 2 and byScore[1].score >= byScore[2].score, "Sort 'score' orders enemy families by highest aggression score")
+local pg1 = ns.LedgerFrame.PaginateList(byName, 1, 2)
+local pg2 = ns.LedgerFrame.PaginateList(byName, 2, 2)
+AssertEq(#pg1.items, 2, "PaginateList page 1 returns exact pageSize items")
+Assert(pg1.totalPages >= 2 and pg2.page == 2 and pg2.items[1].surname ~= pg1.items[1].surname, "PaginateList page 2 advances cleanly")
+
+-- Verify HeadHunter_DB was strictly read-only (no keys added by FamilyLine)
+AssertEq(_G.HeadHunter_DB.schemaVersion, 7, "HeadHunter_DB untouched (read-only guarantee)")
+
+-- Test T: QuestieDB Contract v7 Adapter + ChainSolver (OR/AND/Cycle/Level/Shared-Prereq Dedup)
+local mockQuestDBData = {
+    -- Linear chain: 101 -> 102 -> 103 & 104 (shared prereq 102!)
+    [101] = { name = "Intro Step", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
+    [102] = { name = "Middle Step", requiredLevel = 12, zoneOrSort = 9, startedBy = { { 197 } }, preQuestSingle = { 101 } },
+    [103] = { name = "Friend Active A", requiredLevel = 14, zoneOrSort = 9, startedBy = { { 198 } }, preQuestSingle = { 102 } },
+    [104] = { name = "Friend Active B", requiredLevel = 14, zoneOrSort = 9, startedBy = { { 198 } }, preQuestSingle = { 102 } },
+    -- OR branch (preQuestSingle): 200 unlocked by EITHER 201 (1 step) OR 202->203 (2 steps)
+    [201] = { name = "Short Branch", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
+    [202] = { name = "Long Branch 1", requiredLevel = 10, zoneOrSort = 9 },
+    [203] = { name = "Long Branch 2", requiredLevel = 10, zoneOrSort = 9, preQuestSingle = { 202 } },
+    [200] = { name = "OR Target", requiredLevel = 15, zoneOrSort = 9, preQuestSingle = { 203, 201 } },
+    -- AND branch (preQuestGroup with negative marker): 300 requires 301 AND 302 (ignore -999)
+    [301] = { name = "Group Req 1", requiredLevel = 10 },
+    [302] = { name = "Group Req 2", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
+    [300] = { name = "AND Target", requiredLevel = 15, preQuestGroup = { 301, 302, -999 } },
+    -- Cycle guard: 401 <-> 402
+    [401] = { name = "Cycle A", preQuestSingle = { 402 } },
+    [402] = { name = "Cycle B", preQuestSingle = { 401 } },
+    -- Level gate: 500 requires Lv 60
+    [500] = { name = "High Level Quest", requiredLevel = 60 },
+    -- Already synced quest: 600
+    [600] = { name = "Synced Quest", requiredLevel = 10 },
+    -- Already completed quest: 700
+    [700] = { name = "Already Done Quest", requiredLevel = 10 },
+    -- Ready immediately: 800
+    [800] = { name = "Ready Immediately", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
+}
+local mockNpcNames = { [197] = "Marshal McBride", [198] = "Deputy Willem" }
+
+local mockQuestieLib = {
+    Quest = {
+        Exists = function(id) return mockQuestDBData[id] ~= nil end,
+        GetAll = function(id, keys)
+            local q = mockQuestDBData[id]
+            if not q then return nil end
+            local packed = { n = #keys }
+            for i = 1, #keys do packed[i] = q[keys[i]] end
+            return packed
+        end,
+    },
+    Npc = {
+        name = function(id) return mockNpcNames[id] end,
+    },
+}
+ns.QuestieAdapter.ResetForTests(mockQuestieLib)
+Assert(ns.QuestieAdapter.IsAvailable(), "QuestieAdapter loads contract v7 library")
+
+local m103 = ns.QuestieAdapter.GetQuestMeta(103)
+AssertEq(m103.name, "Friend Active A", "QuestieAdapter reads quest name")
+AssertEq(m103.starterNpcName, "Deputy Willem", "QuestieAdapter resolves starter NPC name")
+AssertEq(m103.zoneName, "Northshire Valley", "QuestieAdapter resolves zone name via C_Map.GetAreaInfo")
+
+local completedSet = { [101] = true, [301] = true, [700] = true }
+local localQuestState = {
+    level = 50,
+    raceMask = 0,
+    classMask = 0,
+    active = { [600] = { questId = 600, done = 2, total = 10, complete = false } },
+    isCompleted = function(id) return completedSet[id] == true end,
+}
+local friendSnap = {
+    fullName = "Liana Bodock",
+    level = 50,
+    active = {
+        [103] = { questId = 103, done = 0, total = 5 },
+        [104] = { questId = 104, done = 0, total = 5 },
+        [200] = { questId = 200, done = 0, total = 1 },
+        [300] = { questId = 300, done = 0, total = 1 },
+        [401] = { questId = 401, done = 0, total = 1 },
+        [500] = { questId = 500, done = 0, total = 1 },
+        [600] = { questId = 600, done = 6, total = 10 },
+        [700] = { questId = 700, done = 1, total = 1 },
+        [800] = { questId = 800, done = 0, total = 1 },
+    },
+}
+
+local plan = ns.ChainSolver.SolveForFriend(friendSnap, localQuestState, ns.QuestieAdapter)
+AssertEq(plan.hasQuestieDB, true, "ChainSolver detects QuestieDB active")
+AssertEq(#plan.synced, 1, "Classifies 1 SYNCED quest (600)")
+AssertEq(plan.synced[1].friendProgress, "6/10", "Synced quest includes friend objective progress")
+AssertEq(plan.synced[1].myProgress, "2/10", "Synced quest includes local objective progress")
+AssertEq(#plan.completed, 1, "Classifies 1 ALREADY_COMPLETED quest (700)")
+AssertEq(#plan.ready, 1, "Classifies 1 READY_TO_PICKUP quest (800)")
+AssertEq(plan.ready[1].starterNpcName, "Marshal McBride", "Ready quest includes starter NPC")
+AssertEq(#plan.ineligible, 1, "Classifies 1 INELIGIBLE quest (500 requires Lv 60)")
+AssertEq(plan.ineligible[1].reason, "NEEDS_LEVEL:60", "Ineligible quest reports exact level requirement")
+AssertEq(#plan.needsPrereqs, 5, "Classifies 5 quests needing prereqs (103, 104, 200, 300, 401 cycle-safe)")
+
+-- Verify OR branch picked shortest path (201 -> 200, length 2, NOT 202 -> 203 -> 200!)
+local orEntry = nil
+for i = 1, #plan.needsPrereqs do
+    if plan.needsPrereqs[i].questId == 200 then orEntry = plan.needsPrereqs[i] end
+end
+Assert(orEntry ~= nil and #orEntry.steps == 2 and orEntry.steps[1].questId == 201, "preQuestSingle picks shortest eligible branch (201 -> 200)")
+AssertEq(orEntry.alternativeBranches, 1, "Reports 1 alternative branch on preQuestSingle")
+
+-- Verify AND branch skipped completed 301 & negative -999, requiring only 302 -> 300
+local andEntry = nil
+for i = 1, #plan.needsPrereqs do
+    if plan.needsPrereqs[i].questId == 300 then andEntry = plan.needsPrereqs[i] end
+end
+Assert(andEntry ~= nil and #andEntry.steps == 2 and andEntry.steps[1].questId == 302, "preQuestGroup expands only missing positive prereqs (302 -> 300)")
+
+-- Verify shared prerequisite 102 is deduplicated in combinedSteps (appears ONCE before 103 and 104!)
+local count102 = 0
+local idx102, idx103, idx104 = nil, nil, nil
+for i = 1, #plan.combinedSteps do
+    local qid = plan.combinedSteps[i].questId
+    if qid == 102 then count102 = count102 + 1; idx102 = i end
+    if qid == 103 then idx103 = i end
+    if qid == 104 then idx104 = i end
+end
+AssertEq(count102, 1, "Shared prerequisite 102 deduplicated in combinedSteps")
+Assert(idx102 < idx103 and idx102 < idx104, "Topological order puts prereq 102 before both 103 and 104")
+
+-- Test U: QuestSync House-Scoped Transport & Graceful Degradation without QuestieDB
+local qPayload = ns.QuestSync.SerializeSnapshot({
+    rev = 2,
+    level = 50,
+    raceMask = 0,
+    classMask = 0,
+    active = { [103] = { done = 1, total = 5, complete = false } },
+})
+AssertEq(ns.QuestSync.OnHouseMessage("Elena Storm", "STATE", qPayload, { ts = tNow }), false, "QuestSync rejects non-House member snapshot")
+AssertEq(ns.QuestSync.OnHouseMessage("Liana Bodock", "STATE", qPayload, { ts = tNow }), true, "QuestSync accepts verified House member snapshot")
+Assert(#ns.QuestSync.GetMemberSnapshots() >= 1, "Stored verified House member quest snapshot")
+
+-- Graceful degradation without QuestieDB
+ns.QuestieAdapter.ResetForTests(nil)
+local basicPlan = ns.ChainSolver.SolveForFriend(friendSnap, localQuestState, ns.QuestieAdapter)
+AssertEq(basicPlan.hasQuestieDB, false, "Gracefully detects QuestieDB absent")
+AssertEq(#basicPlan.synced, 1, "Basic mode still identifies synced quests")
+AssertEq(#basicPlan.completed, 1, "Basic mode still identifies completed quests")
+Assert(#basicPlan.ready >= 1, "Basic mode still lists missing quests without crashing")
+end
+
+-- ============================================================
 -- Summary
 -- ============================================================
-origPrint(string.format("FamilyLine Phase 1-5 Tests: %d passed, %d failed", passed, failed))
+origPrint(string.format("FamilyLine Phase 1-6 Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
 end

@@ -54,6 +54,34 @@ local PVP_TAG_WEIGHTS = {
 local RATE_WINDOW_SECONDS = 300 -- 5 minutes
 local MAX_REPORTS_PER_WINDOW = 10
 local authorRateBuckets = {} -- [reporterCompactKey] = { ts1, ts2, ... }
+local eventsBySurname = nil  -- lazy O(1) runtime index: [surnameKey] = { [eventId] = ev }
+
+local function EnsureEventIndex()
+    if eventsBySurname then return eventsBySurname end
+    eventsBySurname = {}
+    local db = ns.DB.GetAccountDB()
+    for id, ev in pairs(db.events or {}) do
+        local sk = ev.surnameKey or ns.Api.NormalizeSurnameKey(ev.surname)
+        if sk then
+            eventsBySurname[sk] = eventsBySurname[sk] or {}
+            eventsBySurname[sk][id] = ev
+        end
+    end
+    return eventsBySurname
+end
+
+function Rep.InvalidateIndex()
+    eventsBySurname = nil
+end
+
+local function IndexEvent(id, ev)
+    if not eventsBySurname then return end
+    local sk = ev.surnameKey or ns.Api.NormalizeSurnameKey(ev.surname)
+    if sk then
+        eventsBySurname[sk] = eventsBySurname[sk] or {}
+        eventsBySurname[sk][id] = ev
+    end
+end
 
 local function Clamp(v, lo, hi)
     if v < lo then return lo end
@@ -221,7 +249,9 @@ function Rep.RecordPvPEvent(ev)
         if ev.againstMyHouse then
             existing.againstMyHouse = true
         end
-        Rep.RecalculateEnemyScore(surnameKey)
+        if not ev.deferRecalc then
+            Rep.RecalculateEnemyScore(surnameKey)
+        end
         return false, "DUPLICATE", dedupId
     end
 
@@ -269,8 +299,11 @@ function Rep.RecordPvPEvent(ev)
         witnesses = { [reporterKey] = true },
     }
     db.events[dedupId] = record
+    IndexEvent(dedupId, record)
 
-    Rep.RecalculateEnemyScore(surnameKey)
+    if not ev.deferRecalc then
+        Rep.RecalculateEnemyScore(surnameKey)
+    end
     ns.FireCallback("PVP_EVENT_RECORDED", record)
     return true, dedupId, record
 end
@@ -306,6 +339,7 @@ function Rep.TagEnemyFamily(surname, tag, actorFullName, nowTs)
         tags = { tag },
         witnesses = { [reporterKey] = true },
     }
+    IndexEvent(tagEventId, db.events[tagEventId])
     Rep.RecalculateEnemyScore(surnameKey, ts)
     ns.FireCallback("ENEMY_REPUTATION_UPDATED", surnameKey, fam)
     return true, tagEventId
@@ -316,7 +350,10 @@ function Rep.RecalculateEnemyScore(surnameKey, nowTs)
     if not key then return Rep.ENEMY_DEFAULT_SCORE end
     local db = ns.DB.GetAccountDB()
     local fam = db.enemyFamilies[key]
-    if not fam then return Rep.ENEMY_DEFAULT_SCORE end
+    local hhSum = (ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable())
+        and ns.HeadhunterAdapter.GetFamilyWantedSummary(key)
+        or nil
+    if not fam and not hhSum then return Rep.ENEMY_DEFAULT_SCORE end
 
     local now = Now(nowTs)
     local score = Rep.ENEMY_DEFAULT_SCORE
@@ -324,9 +361,10 @@ function Rep.RecalculateEnemyScore(surnameKey, nowTs)
     local hostileEvents = 0
     local latestHostileTs = 0
 
-    for _, ev in pairs(db.events) do
-        local evKey = ev.surnameKey or ns.Api.NormalizeSurnameKey(ev.surname)
-        if evKey == key then
+    local idx = EnsureEventIndex()
+    local famEvents = idx[key]
+    if famEvents then
+        for _, ev in pairs(famEvents) do
             local ageDays = math.max(0, (now - (ev.ts or now)) / 86400)
             local recencyWeight = (ageDays <= 7) and 1.0 or ((ageDays <= 21) and 0.7 or 0.45)
 
@@ -353,6 +391,30 @@ function Rep.RecalculateEnemyScore(surnameKey, nowTs)
         end
     end
 
+    -- Merge read-only HeadHunter live family summary (zero disk duplication!)
+    if hhSum then
+        local hhWeekly = (hhSum.weekly and hhSum.weekly.killsAgainstFaction) or 0
+        local hhMonthlyOnly = math.max(0, ((hhSum.monthly and hhSum.monthly.killsAgainstFaction) or 0) - hhWeekly)
+        score = score + math.min(280, hhWeekly * 18 + hhMonthlyOnly * 8)
+        if hhSum.weekly and (hhSum.weekly.killsAgainstMyHouse or 0) > 0 then
+            score = score + math.min(100, hhSum.weekly.killsAgainstMyHouse * 10)
+        end
+        if hhSum.isWanted then
+            score = score + 60 + ((hhSum.highestRankOrder or 1) * 20)
+        end
+        if hhSum.bullyCount and hhSum.bullyCount > 0 then
+            tagReporters["Ganker"] = tagReporters["Ganker"] or {}
+            tagReporters["Ganker"]["hh:bully"] = true
+        end
+        if hhSum.packCount and hhSum.packCount > 0 then
+            tagReporters["Pack"] = tagReporters["Pack"] or {}
+            tagReporters["Pack"]["hh:pack"] = true
+        end
+        if hhSum.totalReports and hhSum.totalReports > 0 then
+            hostileEvents = hostileEvents + hhSum.totalReports
+        end
+    end
+
     -- Apply unique-reporter tag weights & cache tag counts
     local tagCounts = {}
     for tg, reps in pairs(tagReporters) do
@@ -360,19 +422,19 @@ function Rep.RecalculateEnemyScore(surnameKey, nowTs)
         for _ in pairs(reps) do cnt = cnt + 1 end
         tagCounts[tg] = cnt
         local w = PVP_TAG_WEIGHTS[tg] or 0
-        -- Cap single-tag contribution to prevent runaway scores
         local delta = Clamp(cnt * w, -180, 240)
         score = score + delta
     end
 
     -- Historical All-Time memory (logarithmic so notorious families keep reputation)
-    local histKills = (fam.allTime and fam.allTime.killsAgainstFaction) or 0
+    local histKills = ((fam and fam.allTime and fam.allTime.killsAgainstFaction) or 0)
+        + ((hhSum and hhSum.allTime and hhSum.allTime.killsAgainstFaction) or 0)
     if histKills > 0 then
         score = score + math.min(150, math.floor(math.log(histKills + 1) * 32))
     end
 
     -- Gentle inactivity decay toward Neutral if no hostile events in 30+ days
-    if hostileEvents == 0 and latestHostileTs == 0 and fam.lastEventTs and fam.lastEventTs > 0 then
+    if fam and hostileEvents == 0 and latestHostileTs == 0 and fam.lastEventTs and fam.lastEventTs > 0 then
         local quietDays = (now - fam.lastEventTs) / 86400
         if quietDays > 30 then
             local factor = math.max(0.25, 1 - ((quietDays - 30) / 120))
@@ -380,9 +442,12 @@ function Rep.RecalculateEnemyScore(surnameKey, nowTs)
         end
     end
 
-    fam.score = Clamp(math.floor(score + 0.5), 0, 1000)
-    fam.tags = tagCounts
-    return fam.score
+    local finalScore = Clamp(math.floor(score + 0.5), 0, 1000)
+    if fam then
+        fam.score = finalScore
+        fam.tags = tagCounts
+    end
+    return finalScore, tagCounts
 end
 
 function Rep.GetEnemyLedger(surname, nowTs)
@@ -390,25 +455,45 @@ function Rep.GetEnemyLedger(surname, nowTs)
     if not key then return nil end
     local db = ns.DB.GetAccountDB()
     local fam = db.enemyFamilies[key]
-    if not fam then return nil end
+    local hhSum = (ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable())
+        and ns.HeadhunterAdapter.GetFamilyWantedSummary(key)
+        or nil
+    if not fam and not hhSum then return nil end
 
     local now = Now(nowTs)
     local weekStart = ns.DB.GetWeeklyResetTimestamp(now)
     local monthStart = ns.DB.GetMonthlyWindowStart(now)
 
-    local weekly = { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
-    local monthly = { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
+    local weekly = {
+        killsAgainstFaction = (hhSum and hhSum.weekly and hhSum.weekly.killsAgainstFaction) or 0,
+        killsAgainstMyHouse = (hhSum and hhSum.weekly and hhSum.weekly.killsAgainstMyHouse) or 0,
+        deathsToFaction = 0,
+        deathsToMyHouse = 0,
+    }
+    local monthly = {
+        killsAgainstFaction = (hhSum and hhSum.monthly and hhSum.monthly.killsAgainstFaction) or 0,
+        killsAgainstMyHouse = (hhSum and hhSum.monthly and hhSum.monthly.killsAgainstMyHouse) or 0,
+        deathsToFaction = 0,
+        deathsToMyHouse = 0,
+    }
     local allTime = {
-        killsAgainstFaction = (fam.allTime and fam.allTime.killsAgainstFaction) or 0,
-        killsAgainstMyHouse = (fam.allTime and fam.allTime.killsAgainstMyHouse) or 0,
-        deathsToFaction = (fam.allTime and fam.allTime.deathsToFaction) or 0,
-        deathsToMyHouse = (fam.allTime and fam.allTime.deathsToMyHouse) or 0,
+        killsAgainstFaction = ((fam and fam.allTime and fam.allTime.killsAgainstFaction) or 0)
+            + ((hhSum and hhSum.allTime and hhSum.allTime.killsAgainstFaction) or 0),
+        killsAgainstMyHouse = ((fam and fam.allTime and fam.allTime.killsAgainstMyHouse) or 0)
+            + ((hhSum and hhSum.allTime and hhSum.allTime.killsAgainstMyHouse) or 0),
+        deathsToFaction = (fam and fam.allTime and fam.allTime.deathsToFaction) or 0,
+        deathsToMyHouse = (fam and fam.allTime and fam.allTime.deathsToMyHouse) or 0,
     }
 
     local reporters = {}
-    for _, ev in pairs(db.events) do
-        local evKey = ev.surnameKey or ns.Api.NormalizeSurnameKey(ev.surname)
-        if evKey == key then
+    if hhSum and hhSum.totalReports and hhSum.totalReports > 0 then
+        reporters["headhunter"] = true
+    end
+
+    local idx = EnsureEventIndex()
+    local famEvents = idx[key]
+    if famEvents then
+        for _, ev in pairs(famEvents) do
             if type(ev.witnesses) == "table" then
                 for wk in pairs(ev.witnesses) do reporters[wk] = true end
             elseif ev.reporterKey then
@@ -439,8 +524,11 @@ function Rep.GetEnemyLedger(surname, nowTs)
     local uniqueReporters = 0
     for _ in pairs(reporters) do uniqueReporters = uniqueReporters + 1 end
 
+    local score, tagCounts = Rep.RecalculateEnemyScore(key, now)
+    local tier = Rep.GetEnemyTier(score)
+
     local topTags = {}
-    for tg, cnt in pairs(fam.tags or {}) do
+    for tg, cnt in pairs(tagCounts or {}) do
         if cnt > 0 then
             topTags[#topTags + 1] = { id = tg, label = Rep.PVP_TAGS[tg] or tg, count = cnt }
         end
@@ -450,12 +538,24 @@ function Rep.GetEnemyLedger(surname, nowTs)
         return a.id < b.id
     end)
 
-    local score = Rep.RecalculateEnemyScore(key, now)
-    local tier = Rep.GetEnemyTier(score)
+    -- Merge observed members from native tracker + HeadHunter in-memory index
+    local mergedMembers = {}
+    if fam and fam.members then
+        for mk, m in pairs(fam.members) do
+            mergedMembers[mk] = m
+        end
+    end
+    if hhSum and hhSum.members then
+        for mk, m in pairs(hhSum.members) do
+            if not mergedMembers[mk] then
+                mergedMembers[mk] = m
+            end
+        end
+    end
 
     return {
         surnameKey = key,
-        surname = fam.surname,
+        surname = (fam and fam.surname) or (hhSum and hhSum.surname) or surname,
         score = score,
         tier = tier,
         topTags = topTags,
@@ -463,8 +563,8 @@ function Rep.GetEnemyLedger(surname, nowTs)
         weekly = weekly,
         monthly = monthly,
         allTime = allTime,
-        members = fam.members or {},
-        lastEventTs = fam.lastEventTs or 0,
+        members = mergedMembers,
+        lastEventTs = math.max((fam and fam.lastEventTs) or 0, (hhSum and hhSum.lastSeenTs) or 0),
     }
 end
 

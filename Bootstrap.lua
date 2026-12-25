@@ -314,6 +314,20 @@ function Bootstrap.HandleSlashCommand(rawMsg)
             ns.Sync.stats.receivedMessages,
             ns.Sync.GetQueueLength()
         ))
+    elseif cmd == "hh" or cmd == "headhunter" then
+        local ok, repCount, famCount = ns.HeadhunterIngestor.RunScan()
+        if ok then
+            ns.Print(string.format("HeadHunter indexed %d reports across %d families in-memory (read-only).", repCount or 0, famCount or 0))
+        else
+            ns.Warn("HeadHunter not available: " .. tostring(repCount))
+        end
+    elseif cmd == "qsync" then
+        local ok, res = ns.QuestSync.BroadcastSnapshot(true)
+        if ok then
+            ns.Print("Broadcasted active quests to online House members.")
+        else
+            ns.Warn("QuestSync broadcast: " .. tostring(res))
+        end
     elseif cmd == "sos" then
         local ok, res = ns.ChatChannel.SendSOS()
         if ok then
@@ -383,6 +397,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.Toast.Init()
         ns.Tooltip.Init()
         ns.ContextMenu.Init()
+        ns.HeadhunterIngestor.Init()
+        ns.QuestSync.Init()
         if ns.House.GetMyHouse() then
             ns.ChatChannel.JoinHouseChannel()
         end

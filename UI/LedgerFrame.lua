@@ -7,40 +7,112 @@ local frame = nil
 local activeTabId = "myhouse"
 local enemyPeriod = "weekly" -- "weekly" | "monthly" | "allTime"
 local enemySearch = ""
+local enemyWantedOnly = false
+local enemySortBy = "kills"  -- "kills" | "recent" | "score" | "name" | "wanted"
+local enemyPage = 1
+local ENEMY_PAGE_SIZE = 13
+local cachedEnemyList = nil
 local allyFilter = "ALL"     -- "ALL" | "ALLIED" | "TRUSTED" | "RIVAL"
 local allySearch = ""
 
+local SORT_CYCLE = { "kills", "recent", "score", "wanted", "name" }
+local SORT_LABELS = {
+    kills = "Kills",
+    recent = "Recent",
+    score = "Score",
+    wanted = "WANTED",
+    name = "A-Z",
+}
+
+function Ledger.PaginateList(list, page, pageSize)
+    list = list or {}
+    local size = math.max(1, tonumber(pageSize) or ENEMY_PAGE_SIZE)
+    local totalItems = #list
+    local totalPages = math.max(1, math.ceil(totalItems / size))
+    local p = math.max(1, math.min(tonumber(page) or 1, totalPages))
+    local startIdx = (p - 1) * size + 1
+    local endIdx = math.min(totalItems, startIdx + size - 1)
+    local items = {}
+    for i = startIdx, endIdx do
+        items[#items + 1] = list[i]
+    end
+    return {
+        items = items,
+        page = p,
+        totalPages = totalPages,
+        totalItems = totalItems,
+        pageSize = size,
+    }
+end
+
 -- Pure query helpers (100% unit-testable in LuaJIT)
-function Ledger.QueryEnemyFamilies(period, searchQuery)
+function Ledger.QueryEnemyFamilies(period, searchQuery, wantedOnly, sortBy)
     local db = ns.DB.GetAccountDB()
     local q = (searchQuery and searchQuery:lower():match("^%s*(.-)%s*$")) or ""
     local p = period or "weekly"
+    local sBy = (sortBy or "kills"):lower()
     local list = {}
 
-    for key, _ in pairs(db.enemyFamilies or {}) do
-        local led = ns.Reputation.GetEnemyLedger(key)
-        if led then
-            if q == "" or led.surname:lower():find(q, 1, true) then
-                local win = led[p] or led.weekly
-                list[#list + 1] = {
-                    surname = led.surname,
-                    surnameKey = led.surnameKey,
-                    score = led.score,
-                    tier = led.tier,
-                    kills = win.killsAgainstFaction or 0,
-                    houseKills = win.killsAgainstMyHouse or 0,
-                    ourKills = win.deathsToFaction or 0,
-                    topTag = led.topTags[1] and led.topTags[1].id or nil,
-                    uniqueReporters = led.uniqueReporters,
-                }
+    -- Collect union of native enemyFamilies + live in-memory HeadHunter families
+    local keys = {}
+    for key in pairs(db.enemyFamilies or {}) do
+        keys[key] = true
+    end
+    if ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable() then
+        for key in pairs(ns.HeadhunterAdapter.GetAllFamilies()) do
+            keys[key] = true
+        end
+    end
+
+    local hasHH = ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable()
+    for key in pairs(keys) do
+        -- Pre-filter by search query and wantedOnly BEFORE computing full ledger (fast even with 2000+ families)
+        local matchQuery = (q == "") or key:find(q, 1, true)
+        if matchQuery then
+            local hhSum = hasHH and ns.HeadhunterAdapter.GetFamilyWantedSummary(key) or nil
+            local isWanted = (hhSum and hhSum.isWanted) and true or false
+            if not wantedOnly or isWanted then
+                local led = ns.Reputation.GetEnemyLedger(key)
+                if led then
+                    local win = led[p] or led.weekly
+                    list[#list + 1] = {
+                        surname = led.surname,
+                        surnameKey = led.surnameKey,
+                        score = led.score,
+                        tier = led.tier,
+                        kills = win.killsAgainstFaction or 0,
+                        houseKills = win.killsAgainstMyHouse or 0,
+                        ourKills = win.deathsToFaction or 0,
+                        topTag = led.topTags[1] and led.topTags[1].id or nil,
+                        uniqueReporters = led.uniqueReporters,
+                        lastEventTs = led.lastEventTs or 0,
+                        isWanted = isWanted,
+                        wantedRankOrder = (hhSum and hhSum.highestRankOrder) or 0,
+                        wantedRank = hhSum and hhSum.highestRankLabel or nil,
+                    }
+                end
             end
         end
     end
 
     table.sort(list, function(a, b)
-        if a.kills ~= b.kills then return a.kills > b.kills end
-        if a.score ~= b.score then return a.score > b.score end
-        return a.surname < b.surname
+        if sBy == "recent" then
+            if a.lastEventTs ~= b.lastEventTs then return a.lastEventTs > b.lastEventTs end
+            if a.kills ~= b.kills then return a.kills > b.kills end
+        elseif sBy == "score" then
+            if a.score ~= b.score then return a.score > b.score end
+            if a.kills ~= b.kills then return a.kills > b.kills end
+        elseif sBy == "wanted" then
+            if a.isWanted ~= b.isWanted then return a.isWanted and not b.isWanted end
+            if a.wantedRankOrder ~= b.wantedRankOrder then return a.wantedRankOrder > b.wantedRankOrder end
+            if a.kills ~= b.kills then return a.kills > b.kills end
+        elseif sBy == "name" then
+            return a.surname:lower() < b.surname:lower()
+        else -- "kills" (default)
+            if a.kills ~= b.kills then return a.kills > b.kills end
+            if a.score ~= b.score then return a.score > b.score end
+        end
+        return a.surname:lower() < b.surname:lower()
     end)
     return list
 end
@@ -289,32 +361,82 @@ local function BuildMyHousePanel(panel)
 end
 
 local function BuildEnemiesPanel(panel)
-    panel.searchBox = CreateLabeledInput(panel, "Search Enemy Surname:", 14, -8, 180)
+    local function ResetAndRefresh()
+        enemyPage = 1
+        cachedEnemyList = nil
+        panel.Refresh()
+    end
+
+    panel.searchBox = CreateLabeledInput(panel, "Search Enemy Surname:", 14, -6, 150)
     panel.searchBox:SetScript("OnTextChanged", function(self)
         enemySearch = self:GetText() or ""
-        panel.Refresh()
+        ResetAndRefresh()
     end)
 
-    CreateButton(panel, "Weekly", 214, -22, 74, 20, function() enemyPeriod = "weekly"; panel.Refresh() end)
-    CreateButton(panel, "Monthly", 294, -22, 74, 20, function() enemyPeriod = "monthly"; panel.Refresh() end)
-    CreateButton(panel, "All-Time", 374, -22, 74, 20, function() enemyPeriod = "allTime"; panel.Refresh() end)
+    CreateButton(panel, "Weekly", 174, -20, 62, 20, function() enemyPeriod = "weekly"; ResetAndRefresh() end)
+    CreateButton(panel, "Monthly", 240, -20, 64, 20, function() enemyPeriod = "monthly"; ResetAndRefresh() end)
+    CreateButton(panel, "All-Time", 308, -20, 64, 20, function() enemyPeriod = "allTime"; ResetAndRefresh() end)
 
-    panel.periodLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    panel.periodLabel:SetPoint("TOPLEFT", panel, "TOPLEFT", 460, -26)
+    panel.sortBtn = CreateButton(panel, "Sort: Kills", 378, -20, 102, 20, function()
+        local nextIdx = 1
+        for i = 1, #SORT_CYCLE do
+            if SORT_CYCLE[i] == enemySortBy then
+                nextIdx = (i % #SORT_CYCLE) + 1
+                break
+            end
+        end
+        enemySortBy = SORT_CYCLE[nextIdx]
+        ResetAndRefresh()
+    end)
 
-    panel.rows = CreateRowPool(panel, -54, 15, 21)
+    panel.wantedBtn = CreateButton(panel, "WANTED: Off", 486, -20, 96, 20, function()
+        enemyWantedOnly = not enemyWantedOnly
+        ResetAndRefresh()
+    end)
 
-    function panel.Refresh()
-        panel.periodLabel:SetText("Window: " .. enemyPeriod)
-        local list = Ledger.QueryEnemyFamilies(enemyPeriod, enemySearch)
+    panel.rows = CreateRowPool(panel, -50, ENEMY_PAGE_SIZE, 21)
+
+    -- Pagination footer bar
+    panel.prevBtn = CreateButton(panel, "< Prev", 14, -356, 74, 22, function()
+        if enemyPage > 1 then
+            enemyPage = enemyPage - 1
+            panel.RenderPageOnly()
+        end
+    end)
+    panel.pageText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    panel.pageText:SetPoint("LEFT", panel.prevBtn, "RIGHT", 12, 0)
+    panel.pageText:SetSize(390, 20)
+    panel.pageText:SetJustifyH("CENTER")
+
+    panel.nextBtn = CreateButton(panel, "Next >", 508, -356, 74, 22, function()
+        if cachedEnemyList then
+            local maxP = math.max(1, math.ceil(#cachedEnemyList / ENEMY_PAGE_SIZE))
+            if enemyPage < maxP then
+                enemyPage = enemyPage + 1
+                panel.RenderPageOnly()
+            end
+        end
+    end)
+
+    function panel.RenderPageOnly()
+        local pg = Ledger.PaginateList(cachedEnemyList or {}, enemyPage, ENEMY_PAGE_SIZE)
+        enemyPage = pg.page
+        panel.pageText:SetText(string.format(
+            "Page %d / %d  (%d families | Window: %s | Sort: %s)",
+            pg.page, pg.totalPages, pg.totalItems, enemyPeriod, SORT_LABELS[enemySortBy] or enemySortBy
+        ))
+        if panel.prevBtn.SetEnabled then panel.prevBtn:SetEnabled(pg.page > 1) end
+        if panel.nextBtn.SetEnabled then panel.nextBtn:SetEnabled(pg.page < pg.totalPages) end
+
         for i = 1, #panel.rows do
             local row = panel.rows[i]
-            local item = list[i]
+            local item = pg.items[i]
             if item then
                 local tagStr = item.topTag and (" [" .. item.topTag .. "]") or ""
+                local wantedStr = item.isWanted and " |cffff3333[WANTED]|r" or ""
                 row.text:SetText(string.format(
-                    "%s Family  |  |c%s%s (%d)|r  |  Kills: %d (House: %d)  |  Our Kills: %d%s",
-                    item.surname, item.tier.color, item.tier.label, item.score,
+                    "%s Family%s  |  |c%s%s (%d)|r  |  Kills: %d (House: %d)  |  Our Kills: %d%s",
+                    item.surname, wantedStr, item.tier.color, item.tier.label, item.score,
                     item.kills, item.houseKills, item.ourKills, tagStr
                 ))
                 row:SetScript("OnClick", function()
@@ -325,6 +447,24 @@ local function BuildEnemiesPanel(panel)
                 row:Hide()
             end
         end
+    end
+
+    function panel.Refresh()
+        local hasHH = ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable()
+        if panel.wantedBtn then
+            if hasHH then
+                panel.wantedBtn:SetText(enemyWantedOnly and "|cffff4444WANTED: On|r" or "WANTED: Off")
+                panel.wantedBtn:Show()
+            else
+                enemyWantedOnly = false
+                panel.wantedBtn:Hide()
+            end
+        end
+        if panel.sortBtn then
+            panel.sortBtn:SetText("Sort: " .. (SORT_LABELS[enemySortBy] or enemySortBy))
+        end
+        cachedEnemyList = Ledger.QueryEnemyFamilies(enemyPeriod, enemySearch, enemyWantedOnly, enemySortBy)
+        panel.RenderPageOnly()
     end
 end
 

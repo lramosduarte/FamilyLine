@@ -403,3 +403,68 @@ function Api.After(delaySeconds, callback)
     callback()
     return false
 end
+
+-- QuestLog & Character Race/Class bitmask helpers (for built-in QuestSync)
+function Api.IsQuestCompleted(questId)
+    if type(questId) ~= "number" then return false end
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        local ok, res = pcall(C_QuestLog.IsQuestFlaggedCompleted, questId)
+        return ok and (res and true or false)
+    end
+    if IsQuestFlaggedCompleted then
+        local ok, res = pcall(IsQuestFlaggedCompleted, questId)
+        return ok and (res and true or false)
+    end
+    return false
+end
+
+function Api.GetActiveQuests()
+    local active = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local numEntries = C_QuestLog.GetNumQuestLogEntries() or 0
+        for i = 1, numEntries do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.questID and info.questID > 0 then
+                local qid = info.questID
+                local done, total = 0, 0
+                if C_QuestLog.GetQuestObjectives then
+                    local ok, objs = pcall(C_QuestLog.GetQuestObjectives, qid)
+                    if ok and type(objs) == "table" then
+                        for j = 1, #objs do
+                            local o = objs[j]
+                            local req = tonumber(o.numRequired) or 1
+                            local ful = tonumber(o.numFulfilled) or (o.finished and req or 0)
+                            total = total + req
+                            done = done + math.min(ful, req)
+                        end
+                    end
+                end
+                local isComplete = (C_QuestLog.IsComplete and C_QuestLog.IsComplete(qid)) and true or false
+                active[qid] = {
+                    questId = qid,
+                    title = Api.SafeString(info.title) or ("Quest #" .. tostring(qid)),
+                    done = done,
+                    total = total,
+                    complete = isComplete,
+                }
+            end
+        end
+    end
+    return active
+end
+
+function Api.GetPlayerRaceId()
+    if UnitRace then
+        local _, _, raceId = UnitRace("player")
+        return Api.SafeNumber(raceId)
+    end
+    return nil
+end
+
+function Api.GetPlayerClassId()
+    if UnitClass then
+        local _, _, classId = UnitClass("player")
+        return Api.SafeNumber(classId)
+    end
+    return nil
+end

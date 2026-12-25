@@ -207,6 +207,9 @@ function DB.CompactEvents(nowTs)
     end
 
     db.meta.lastCompactionTs = now
+    if ns.Reputation and ns.Reputation.InvalidateIndex then
+        ns.Reputation.InvalidateIndex()
+    end
     return {
         compactedEvents = compacted,
         prunedEncounters = prunedEncounters,

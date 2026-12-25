@@ -24,10 +24,17 @@ Core\Tracker.lua
 Core\Sync.lua
 Core\ExtensionAPI.lua
 
+Integrations\HeadhunterAdapter.lua
+Integrations\HeadhunterIngestor.lua
+Integrations\QuestieAdapter.lua
+Integrations\ChainSolver.lua
+Integrations\QuestSync.lua
+
 UI\Toast.lua
 UI\Tooltip.lua
 UI\ContextMenu.lua
 UI\DossierFrame.lua
+UI\QuestSyncTab.lua
 UI\LedgerFrame.lua
 
 Bootstrap.lua
