@@ -100,14 +100,22 @@ ns.RegisterLocale("enUS", "English (US)", {
     HOUSE_LBL_RELATED_TO = "Related To (optional):",
     HOUSE_BTN_VERIFY = "Verify",
     HOUSE_BTN_INVITE = "Invite",
+    HOUSE_BTN_SET_REL = "Set Rel",
+    HOUSE_BTN_DENY = "Deny",
+    HOUSE_BTN_ROW_REL = "Rel",
+    HOUSE_BTN_ROW_REMOVE = "X",
     HOUSE_ERR_VERIFY = "Verify failed: %s",
     HOUSE_VERIFY_OK = "Verified %s.",
     HOUSE_ERR_INVITE = "Invite failed: %s",
     HOUSE_INVITE_SENT = "Sent live House invite to %s.",
+    HOUSE_ERR_ROLE = "Role change failed: %s",
+    HOUSE_ERR_REMOVE = "Remove failed: %s",
+    HOUSE_REMOVED_OK = "Removed %s from House.",
     HOUSE_PENDING_FMT = "|cffffcc44Pending Request (%d):|r %s",
     HOUSE_BTN_APPROVE = "Approve",
     HOUSE_BTN_REJECT = "Reject",
-    HOUSE_ROSTER_HDR = "Verified Members (click to inspect):",
+    HOUSE_ROSTER_HDR = "Verified Members (click name to inspect):",
+    HOUSE_ROSTER_PAGE_FMT = "Verified Members (%d/%d):",
     HOUSE_HEADER_FMT = "%s (%s)  |  v%d  |  Members: %d  |  Join: %s",
 
     -- Enemies Tab
@@ -127,6 +135,10 @@ ns.RegisterLocale("enUS", "English (US)", {
     ENEMIES_BTN_NEXT = "Next >",
     ENEMIES_PAGE_FMT = "Page %d / %d  (%d families | Window: %s | Sort: %s)",
     ENEMIES_ROW_FMT = "%s Family%s  |  |c%s%s (%d)|r  |  Kills: %d (House: %d)  |  Our Kills: %d%s",
+    ENEMIES_LOG_LBL = "Log PvP Kill:",
+    ENEMIES_BTN_USE_TARGET = "Target",
+    ENEMIES_BTN_LOG_KILL = "Log Kill",
+    ENEMIES_ERR_NO_TARGET = "No valid enemy player targeted.",
 
     -- Allies Tab
     ALLIES_SEARCH_LBL = "Search Same-Faction House:",
@@ -134,6 +146,8 @@ ns.RegisterLocale("enUS", "English (US)", {
     ALLIES_BTN_ALLIED = "Allied",
     ALLIES_BTN_TRUSTED = "Trusted",
     ALLIES_BTN_RIVAL = "Rival",
+    ALLIES_BTN_NEUTRAL = "Neutral",
+    ALLIES_DIPLO_LBL = "Set Diplomacy (House ID):",
     ALLIES_ROW_FMT = "%s (%s)  |  [%s]  |  |c%s%s (%d)|r  |  Members: %d",
 
     -- Diagrams Tab
@@ -178,12 +192,20 @@ ns.RegisterLocale("enUS", "English (US)", {
     -- Network & Language Tab
     NET_BTN_SYNC = "Sync Now",
     NET_BTN_INSPECT = "Inspect Target",
+    NET_BTN_SCAN_HH = "Scan HeadHunter",
+    NET_HH_SCANNED = "HeadHunter indexed %d reports across %d families.",
+    NET_HH_UNAVAILABLE = "HeadHunter is not installed or loaded.",
     NET_ERR_INSPECT = "Inspect Target: %s",
     NET_LANG_BTN_FMT = "Language: %s",
     NET_LANG_HINT = "Install FamilyLine_Locale_* packs for more languages",
+    NET_OPT_UNVERIFIED_TIP = "Show unverified surnames in unit tooltips",
+    NET_OPT_HH_TIP = "Show HeadHunter [WANTED] badge in tooltips",
+    NET_OPT_DEBUG = "Enable debug logging",
     NET_STATS_FMT = "Peers: %d  |  Sent: %d  |  Received: %d  |  Queued: %d\nHouses: %d  |  Enemy Families: %d  |  Events: %d  |  OptionalDeps: %s",
     NET_DEPS_NONE = "none",
     NET_LOG_HDR = "Recent Activity Log:",
+    BLIZZ_DESC = "Manage WoW: Forever family Houses, verified kinship trees, dual-axis family reputation, P2P gossip sync, and optional HeadHunter / QuestieDB integrations.",
+    BLIZZ_OPEN_BTN = "Open FamilyLine",
 
     -- Support Tab & Happy-Moment Popup
     SUPPORT_AUTHOR = "Created by Leonardo  |  github.com/lramosduarte/FamilyLine",
@@ -221,7 +243,8 @@ ns.RegisterLocale("enUS", "English (US)", {
     DOSSIER_BTN_RATE_NEG = "Rate -",
     DOSSIER_ERR_RATE = "Rate failed: %s",
     DOSSIER_BTN_SET_ALLIED = "Set Allied",
-    DOSSIER_BTN_CLEAR_ALLY = "Clear Ally",
+    DOSSIER_BTN_SET_RIVAL = "Set Rival",
+    DOSSIER_BTN_CLEAR_DIPLO = "Set Neutral",
     DOSSIER_BTN_VERIFY = "Verify Member",
 
     -- Tooltip & Context Menu

@@ -2,6 +2,16 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **100% UI Management (Zero Slash Commands Required):**
+  - **My House Roster Controls:** Inline per-member **Role** cycle (`MEMBER` → `ELDER` → `PATRIARCH`), one-click **Rel** edit pre-fill, **Remove (`X`)** button, **Set Rel** & **Deny** action buttons, plus roster pagination for large Houses.
+  - **Enemies Quick PvP Logger:** Built-in **Log PvP Kill** bar on the `Enemies` tab with a one-click **Target** auto-fill button and tag cycler (`Ganker` / `KoS` / `FairDuelist` / `Pack`) replacing `/fl logkill`.
+  - **Allies Inline Diplomacy:** One-click inline diplomacy cycle (`NEUTRAL` → `ALLIED` → `RIVAL`) on every same-faction House row, a direct `House ID` diplomacy bar, and full 3-state diplomacy cycling in the Family Dossier.
+  - **Settings Checkboxes & Blizzard `Options > AddOns` Panel:** Added checkboxes for Unverified Tooltip, HeadHunter `[WANTED]` Tooltip, and Debug Logging, plus **Scan HeadHunter** button on the `Network` tab and a native Blizzard Settings canvas category (`FamilyLine`).
+  - Full `enUS` and `ptBR` localization parity for all new controls.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

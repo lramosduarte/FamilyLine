@@ -391,10 +391,21 @@ function Dossier.Refresh()
             end)
         end
         if vm.houseId and ns.House.GetMyHouse() and ns.House.IsLeader(ns.House.GetMyHouse()) and vm.houseId ~= ns.House.GetMyHouse().houseId then
-            local nextDip = (vm.diplomacy == ns.House.DIPLOMACY.ALLIED) and ns.House.DIPLOMACY.NEUTRAL or ns.House.DIPLOMACY.ALLIED
-            BindAction(f.btn3, nextDip == "ALLIED" and L.DOSSIER_BTN_SET_ALLIED or L.DOSSIER_BTN_CLEAR_ALLY, function()
+            local nextDip = ns.House.DIPLOMACY.ALLIED
+            local btnLbl = L.DOSSIER_BTN_SET_ALLIED
+            if vm.diplomacy == ns.House.DIPLOMACY.ALLIED then
+                nextDip = ns.House.DIPLOMACY.RIVAL
+                btnLbl = L.DOSSIER_BTN_SET_RIVAL
+            elseif vm.diplomacy == ns.House.DIPLOMACY.RIVAL then
+                nextDip = ns.House.DIPLOMACY.NEUTRAL
+                btnLbl = L.DOSSIER_BTN_CLEAR_DIPLO
+            end
+            BindAction(f.btn3, btnLbl, function()
                 ns.House.SetDiplomacy(vm.houseId, nextDip)
                 Dossier.Refresh()
+                if ns.LedgerFrame and ns.LedgerFrame.RefreshActiveTab then
+                    ns.LedgerFrame.RefreshActiveTab()
+                end
             end)
         end
         local myHouse = ns.House.GetMyHouse()

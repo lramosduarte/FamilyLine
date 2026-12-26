@@ -278,6 +278,7 @@ function House.Found(displayName, channelName, channelPassword)
     IndexCharacterHouse(me.compactKey, me.fullName, me.surname, houseId)
     House.MarkMemberOnline(me.fullName, true)
 
+    ns.FireCallback("HOUSE_FOUNDED", houseId, house)
     ns.FireCallback("HOUSE_UPDATED", houseId, house)
     ns.RecordLog("HOUSE", "Founded " .. houseId .. " (" .. house.displayName .. ") ch=" .. tostring(house.channelName))
     return house, nil

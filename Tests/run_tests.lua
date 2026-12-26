@@ -1569,11 +1569,13 @@ do
 local origCreateFrame = _G.CreateFrame
 local origUIParent = _G.UIParent
 local function NewMockWidget()
-    local w = { _text = "", _shown = false, _scripts = {} }
+    local w = { _text = "", _shown = false, _checked = false, _scripts = {} }
     local mt = {
         __index = function(self, k)
             if k == "SetText" then return function(_, t) self._text = t end
             elseif k == "GetText" then return function() return self._text end
+            elseif k == "SetChecked" then return function(_, v) self._checked = v and true or false end
+            elseif k == "GetChecked" then return function() return self._checked end
             elseif k == "Show" then return function() self._shown = true end
             elseif k == "Hide" then return function() self._shown = false end
             elseif k == "IsShown" then return function() return self._shown end
@@ -1762,6 +1764,62 @@ local shownAfterDismiss, reasonDismiss = ns.SupportPopup.RecordUse(tNow + (60 * 
 AssertEq(shownAfterDismiss, false, "DismissForever permanently prevents popup")
 AssertEq(reasonDismiss, "DISMISSED", "Returns DISMISSED forever")
 
+-- ============================================================
+-- 14. Full UI Management (Zero Slash Commands Needed) & Blizzard Options
+-- ============================================================
+-- Inline Role Cycling: MEMBER -> ELDER -> PATRIARCH -> MEMBER
+Assert(ns.House.VerifyMember("Talia Bodock", { relation = "Sister", relatedTo = "Wolwexx Bodock" }), "Adds Talia Bodock for UI management test")
+local okRole1, memR1 = ns.LedgerFrame.CycleMemberRole("Talia Bodock")
+Assert(okRole1 and memR1.role == "ELDER", "CycleMemberRole promotes MEMBER -> ELDER")
+local okRole2, memR2 = ns.LedgerFrame.CycleMemberRole("Talia Bodock")
+Assert(okRole2 and memR2.role == "PATRIARCH", "CycleMemberRole promotes ELDER -> PATRIARCH (co-founder)")
+local okRole3, memR3 = ns.LedgerFrame.CycleMemberRole("Talia Bodock")
+Assert(okRole3 and memR3.role == "MEMBER", "CycleMemberRole cycles PATRIARCH -> MEMBER cleanly")
+
+-- Inline Diplomacy Cycling: ALLIED -> RIVAL -> NEUTRAL -> ALLIED
+local okDip1, dip1 = ns.LedgerFrame.CycleHouseDiplomacy(otherHid)
+Assert(okDip1 and dip1 == "RIVAL", "CycleHouseDiplomacy cycles ALLIED -> RIVAL")
+local okDip2, dip2 = ns.LedgerFrame.CycleHouseDiplomacy(otherHid)
+Assert(okDip2 and dip2 == "NEUTRAL", "CycleHouseDiplomacy cycles RIVAL -> NEUTRAL")
+local okDip3, dip3 = ns.LedgerFrame.CycleHouseDiplomacy(otherHid)
+Assert(okDip3 and dip3 == "ALLIED", "CycleHouseDiplomacy cycles NEUTRAL -> ALLIED")
+
+-- Manual PvP Kill Logging via UI helper (replaces /fl logkill)
+local okUiKill, evUiKill = ns.LedgerFrame.LogEnemyKillFromUI("Drax Shadow", "Ganker")
+Assert(okUiKill == true and evUiKill ~= nil, "LogEnemyKillFromUI records local enemy PvP kill")
+local shadowLed = ns.Reputation.GetEnemyLedger("Shadow")
+Assert(shadowLed ~= nil and shadowLed.weekly.killsAgainstFaction == 1, "Shadow family weekly kills incremented via UI")
+local okBadKill, errBadKill = ns.LedgerFrame.LogEnemyKillFromUI("SingleNameOnly", "KoS")
+AssertEq(okBadKill, false, "LogEnemyKillFromUI rejects name without surname")
+AssertEq(errBadKill, "FULL_NAME_REQUIRED", "Returns FULL_NAME_REQUIRED")
+
+-- Settings Checkboxes & ToggleSetting (replaces /fl debug and exposes tooltip toggles)
+AssertEq(ns.LedgerFrame.ToggleSetting("showUnverifiedTooltip", false), false, "ToggleSetting updates showUnverifiedTooltip=false")
+AssertEq(FamilyLineDB.settings.showUnverifiedTooltip, false, "Persisted showUnverifiedTooltip in FamilyLineDB.settings")
+AssertEq(ns.LedgerFrame.ToggleSetting("showUnverifiedTooltip", true), true, "Restored showUnverifiedTooltip=true")
+AssertEq(ns.LedgerFrame.ToggleSetting("debug", true), true, "ToggleSetting enables debug logging")
+AssertEq(ns.debugMode, true, "Syncs ns.debugMode with debug checkbox")
+AssertEq(ns.LedgerFrame.ToggleSetting("debug", false), false, "ToggleSetting disables debug logging")
+
+-- Blizzard Options > AddOns registration (Settings API)
+local regBlizzName, addedBlizzCat = nil, nil
+_G.Settings = {
+    RegisterCanvasLayoutCategory = function(panel, name)
+        regBlizzName = name
+        return { _panel = panel, _name = name }
+    end,
+    RegisterAddOnCategory = function(cat)
+        addedBlizzCat = cat
+    end,
+}
+local blizzP = ns.LedgerFrame.RegisterBlizzardSettings()
+Assert(blizzP ~= nil, "RegisterBlizzardSettings creates Blizzard options panel")
+AssertEq(regBlizzName, "FamilyLine", "Registers under 'FamilyLine' in Options > AddOns")
+Assert(addedBlizzCat ~= nil, "Calls Settings.RegisterAddOnCategory")
+_G.Settings = nil
+
+-- Cleanup test member & restore mocks
+ns.House.RemoveMember("Talia Bodock")
 _G.CreateFrame = origCreateFrame
 _G.UIParent = origUIParent
 end

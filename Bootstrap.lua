@@ -405,6 +405,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.SupportPopup.Init()
         ns.Tooltip.Init()
         ns.ContextMenu.Init()
+        if ns.LedgerFrame and ns.LedgerFrame.RegisterBlizzardSettings then
+            ns.LedgerFrame.RegisterBlizzardSettings()
+        end
         ns.HeadhunterIngestor.Init()
         ns.QuestSync.Init()
         if ns.House.GetMyHouse() then
