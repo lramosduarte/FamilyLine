@@ -1079,65 +1079,6 @@ local function BuildDiagramsPanel(panel)
     end
 end
 
-local function BuildSupportPanel(panel)
-    local icon = panel:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(48, 48)
-    icon:SetPoint("TOPLEFT", panel, "TOPLEFT", 18, -18)
-    if icon.SetTexture then
-        icon:SetTexture("Interface\\AddOns\\FamilyLine\\Media\\Icon")
-    end
-
-    local hdr = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    hdr:SetPoint("TOPLEFT", icon, "TOPRIGHT", 14, -2)
-    hdr:SetText("FamilyLine  |cff999999v" .. ns.version .. "|r")
-
-    local author = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    author:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
-    BindLoc(author, "SUPPORT_AUTHOR")
-
-    local msg = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    msg:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -22)
-    msg:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -20, -88)
-    msg:SetJustifyH("LEFT")
-    BindLoc(msg, "SUPPORT_BODY")
-
-    local mailBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-    mailBox:SetSize(220, 22)
-    mailBox:SetPoint("TOPLEFT", msg, "BOTTOMLEFT", 4, -8)
-    mailBox:SetAutoFocus(false)
-    if mailBox.SetFontObject then mailBox:SetFontObject("ChatFontNormal") end
-    if mailBox.SetTextColor then mailBox:SetTextColor(1, 0.88, 0.35, 1) end
-    mailBox:SetText("Golddigger Tips")
-    if mailBox.SetCursorPosition then mailBox:SetCursorPosition(0) end
-    mailBox:SetScript("OnEditFocusGained", function(self)
-        self:SetText("Golddigger Tips")
-        if self.HighlightText then self:HighlightText() end
-    end)
-    mailBox:SetScript("OnTextChanged", function(self, userInput)
-        if userInput then
-            self:SetText("Golddigger Tips")
-            if self.HighlightText then self:HighlightText() end
-        end
-    end)
-    mailBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-
-    local copyHint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    copyHint:SetPoint("LEFT", mailBox, "RIGHT", 10, 0)
-    BindLoc(copyHint, "SUPPORT_COPY_HINT")
-
-    local fillMailBtn = CreateButton(panel, "SUPPORT_BTN_FILL_MAIL", 18, -214, 150, 24, function()
-        if ns.SupportPopup and ns.SupportPopup.FillInGameMail then
-            ns.SupportPopup.FillInGameMail(mailBox)
-        end
-    end)
-    panel.fillMailBtn = fillMailBtn
-
-    function panel.Refresh()
-        mailBox:SetText("Golddigger Tips")
-        if mailBox.SetCursorPosition then mailBox.SetCursorPosition(0) end
-    end
-end
-
 -- ============================================================
 -- Blizzard Options > AddOns Panel (Settings API — WoW: Forever 16001)
 -- ============================================================
@@ -1280,7 +1221,6 @@ local function EnsureFrame()
         { id = "diagrams",  locKey = "TAB_DIAGRAMS",   builder = BuildDiagramsPanel,        w = 86 },
         { id = "questsync", locKey = "TAB_QUEST_SYNC", builder = BuildQuestSyncPlaceholder, w = 90 },
         { id = "network",   locKey = "TAB_NETWORK",    builder = BuildNetworkPanel,         w = 76 },
-        { id = "support",   locKey = "TAB_SUPPORT",    builder = BuildSupportPanel,         w = 76 },
     }
 
     local xPos = 12
@@ -1407,9 +1347,6 @@ function Ledger.Show(tabId)
     if not f then return false end
     f:Show()
     Ledger.SelectTab(tabId or activeTabId)
-    if ns.SupportPopup and ns.SupportPopup.RecordUse then
-        ns.SupportPopup.RecordUse()
-    end
     return true
 end
 

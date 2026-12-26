@@ -59,7 +59,6 @@ FamilyLineAPI.RegisterLocale("ptBR", "Português (Brasil)", {
     TAB_DIAGRAMS = "Diagramas",
     TAB_QUEST_SYNC = "Quest Sync",
     TAB_NETWORK = "Rede",
-    TAB_SUPPORT = "Apoiar",
 
     -- My House Tab (Found / Join / Restore / Manage)
     HOUSE_NOT_IN_HOUSE = "Você ainda não faz parte de uma Casa Familiar.",
@@ -211,18 +210,6 @@ FamilyLineAPI.RegisterLocale("ptBR", "Português (Brasil)", {
     NET_LOG_HDR = "Log de Atividades Recentes:",
     BLIZZ_DESC = "Gerencie Casas familiares no WoW: Forever, árvores de parentesco verificadas, reputação PvP/social, sync P2P e integrações opcionais com HeadHunter e QuestieDB.",
     BLIZZ_OPEN_BTN = "Abrir FamilyLine",
-
-    -- Support Tab & Happy-Moment Popup
-    SUPPORT_AUTHOR = "Criado por Leonardo  |  github.com/lramosduarte/FamilyLine",
-    SUPPORT_BODY = "Gostando do FamilyLine?\n\nSe quiser agradecer e incentivar o desenvolvimento, aceito tips ou uma mensagem elogiando no jogo via Mail!\n\n|cffffd100Servidor:|r WoW: Forever (PvP)\n|cffffd100Personagem (Mail no jogo):|r",
-    SUPPORT_COPY_HINT = "Clique e aperte Ctrl+C para copiar para o Mail",
-    SUPPORT_BTN_FILL_MAIL = "Preencher no Mail",
-    SUPPORT_MAIL_FILLED = "Destinatário preenchido no Mail: %s (WoW: Forever PvP). Obrigado!",
-    SUPPORT_MAIL_OPEN_HINT = "Abra um Correio (Mailbox) primeiro (ou aperte Ctrl+C para copiar '%s').",
-    SUPPORT_POPUP_TITLE = "Gostando do FamilyLine?",
-    SUPPORT_POPUP_BODY = "Obrigado por usar o FamilyLine!\nSe quiser incentivar o desenvolvimento, tips ou uma mensagem elogiando via Mail são sempre bem-vindos (WoW: Forever PvP):",
-    SUPPORT_POPUP_LATER = "Lembrar depois (14d)",
-    SUPPORT_POPUP_DISMISS = "Não mostrar mais",
 
     -- Dossier Frame
     DOSSIER_FAMILY_FMT = "Família %s",

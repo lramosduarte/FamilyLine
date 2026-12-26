@@ -2,6 +2,11 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [0.3.1] - 2026-12-26
+
+### Removed
+- **Compliance Cleanup:** Removed the in-game tip/support tab, popup card, Mailbox auto-fill, and README solicitation section to stay strictly compliant with game rules.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
@@ -16,7 +21,7 @@ All notable changes to **FamilyLine** are documented in this file.
 
 ### Added
 - **Internationalization & Brazilian Portuguese Language Pack (`FamilyLine_Locale_ptBR`):**
-  - Externalized all core UI frames (`LedgerFrame`, `DossierFrame`, `DiagramsTab`, `QuestSyncTab`, `Tooltip`, `ContextMenu`, `Toast`, `InvitePopup`, `SupportPopup`) into `Locales/enUS.lua` with instant live UI refresh (`LOCALE_CHANGED`).
+  - Externalized all core UI frames (`LedgerFrame`, `DossierFrame`, `DiagramsTab`, `QuestSyncTab`, `Tooltip`, `ContextMenu`, `Toast`, `InvitePopup`) into `Locales/enUS.lua` with instant live UI refresh (`LOCALE_CHANGED`).
   - Added a one-click **Language** switcher button in `/fl` → `Network` (cycles `Auto (Client)` and all installed language packs).
   - Shipped optional satellite companion addon **`FamilyLine_Locale_ptBR`** (packaged automatically alongside `FamilyLine` via `.pkgmeta` `move-folders`) with 100% key and format-placeholder parity verified by automated tests.
 - **Interactive Visual Diagrams (`/fl` → Diagrams — Phase 7):**
@@ -24,7 +29,6 @@ All notable changes to **FamilyLine** are documented in this file.
   - **Diplomacy & Feuds Map:** Center Hub for your House connected to `Allied` (cyan), same-faction `Rival` (orange), and top hostile Enemy Families (red, scaled by weekly kills + HeadHunter `[WANTED]`).
 - **Live House Invite Popup & Password Join UI:** Incoming `WHISPER` invite popup (`Accept Invite` / `Decline`), `"Join Existing House (Password)"` form, dynamic Pending Requests `Approve`/`Reject` bar, and Adler-32 verified **House Key Backup / Restore** (`FLK1;...`).
 - **Quest Sync Member Switcher:** Clickable member buttons on the `Quest Sync` tab to switch between multiple synced House members.
-- **Support Tab & Happy-Moment Tip Card:** Dedicated `/fl` → `Support` tab (`/fl support`), one-click **Fill in Mailbox** button (`Golddigger Tips` on WoW: Forever PvP), and a non-intrusive out-of-combat Support Card after 5+ uses with **Remind Later (14d)** and **Don't Show Again**.
 
 ## [0.1.0] - 2026-12-25
 

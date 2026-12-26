@@ -34,7 +34,6 @@ Integrations\QuestSync.lua
 
 UI\Toast.lua
 UI\InvitePopup.lua
-UI\SupportPopup.lua
 UI\Tooltip.lua
 UI\ContextMenu.lua
 UI\DossierFrame.lua

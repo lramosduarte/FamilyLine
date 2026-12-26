@@ -1619,7 +1619,6 @@ FamilyLineAPI.SetLanguage("enUS")
 local ledgerF = ns.LedgerFrame.GetFrame()
 Assert(ledgerF ~= nil and ledgerF.tabButtons.myhouse ~= nil, "LedgerFrame builds tab buttons")
 AssertEq(ledgerF.tabButtons.myhouse._text, "My House", "Tab 'My House' starts in English")
-AssertEq(ledgerF.tabButtons.support._text, "Support", "Tab 'Support' starts in English")
 AssertEq(ledgerF.panels.network.syncBtn._text, "Sync Now", "Network Sync button starts in English")
 
 -- Load companion addon & activate ptBR -> refreshes entire UI live!
@@ -1629,7 +1628,6 @@ AssertEq(FamilyLineAPI.GetActiveLocale(), "ptBR", "ptBR activates cleanly after 
 Assert(#FamilyLineAPI.GetRegisteredLocales() >= 2, "At least two locales registered (enUS + ptBR)")
 AssertEq(ns.L.TAB_MY_HOUSE, "Minha Casa", "ns.L switches live to ptBR")
 AssertEq(ledgerF.tabButtons.myhouse._text, "Minha Casa", "RefreshLocale updates 'My House' tab live to 'Minha Casa'")
-AssertEq(ledgerF.tabButtons.support._text, "Apoiar", "RefreshLocale updates 'Support' tab live to 'Apoiar'")
 AssertEq(ledgerF.tabButtons.diagrams._text, "Diagramas", "RefreshLocale updates 'Diagrams' tab live to 'Diagramas'")
 AssertEq(ledgerF.panels.network.syncBtn._text, "Sincronizar", "RefreshLocale updates static buttons live to ptBR")
 
@@ -1696,73 +1694,6 @@ AssertEq(mismatchCount, 0, "Zero format specifier (%s/%d) mismatches between enU
 FamilyLineAPI.SetLanguage("enUS")
 AssertEq(FamilyLineAPI.GetActiveLocale(), "enUS", "Active locale restored to enUS")
 AssertEq(ledgerF.tabButtons.myhouse._text, "My House", "Tab label restored to English")
-
--- ============================================================
--- 13. SupportPopup Happy-Moment Prompt & Mailbox Auto-Fill Tests
--- ============================================================
-FamilyLineDB.supportPrompt = { uses = 0, dismissed = false, snoozeUntil = 0 }
-ns.SupportPopup.ResetSessionForTests()
-
--- First 4 uses do not pop up
-for i = 1, 4 do
-    local shown, reason = ns.SupportPopup.RecordUse(tNow)
-    AssertEq(shown, false, "SupportPopup stays hidden on use #" .. i)
-    AssertEq(reason, "BELOW_THRESHOLD", "Reason is BELOW_THRESHOLD before 5th use")
-end
-
--- 5th use in combat is suppressed safely
-_G.InCombatLockdown = function() return true end
-local shownCombat, reasonCombat = ns.SupportPopup.RecordUse(tNow)
-AssertEq(shownCombat, false, "SupportPopup never opens in combat")
-AssertEq(reasonCombat, "IN_COMBAT", "Combat check blocks popup")
-_G.InCombatLockdown = function() return false end
-
--- Next use out of combat triggers the happy-moment card!
-local shownNow = ns.SupportPopup.RecordUse(tNow)
-AssertEq(shownNow, true, "SupportPopup opens cleanly out of combat once >= 5 uses")
-AssertEq(ns.SupportPopup.IsShown(), true, "SupportPopup frame is visible")
-
--- Snooze hides and suppresses for 14 days
-ns.SupportPopup.Snooze(tNow)
-AssertEq(ns.SupportPopup.IsShown(), false, "Snooze hides SupportPopup")
-ns.SupportPopup.ResetSessionForTests()
-local shownSnoozed, reasonSnoozed = ns.SupportPopup.RecordUse(tNow + 86400)
-AssertEq(shownSnoozed, false, "SupportPopup stays hidden during 14-day snooze")
-AssertEq(reasonSnoozed, "SNOOZED", "Returns SNOOZED within 14 days")
-
--- After 14 days, triggers again
-local shownAfterSnooze = ns.SupportPopup.RecordUse(tNow + (15 * 86400))
-AssertEq(shownAfterSnooze, true, "SupportPopup can trigger again after 14-day snooze")
-
--- FillInGameMail when Mailbox is closed vs open
-_G.MailFrame = nil
-local okMailClosed, errMailClosed = ns.SupportPopup.FillInGameMail()
-AssertEq(okMailClosed, false, "FillInGameMail reports MAIL_CLOSED when Mailbox is not open")
-AssertEq(errMailClosed, "MAIL_CLOSED", "Returns MAIL_CLOSED")
-
-local filledTo, filledSub, tabClicked = nil, nil, nil
-_G.MailFrame = { IsShown = function() return true end }
-_G.MailFrameTab_OnClick = function(_, idx) tabClicked = idx end
-_G.SendMailNameEditBox = { SetText = function(_, t) filledTo = t end }
-_G.SendMailSubjectEditBox = { GetText = function() return "" end, SetText = function(_, t) filledSub = t end }
-local okMailOpen, resMailOpen = ns.SupportPopup.FillInGameMail()
-AssertEq(okMailOpen, true, "FillInGameMail succeeds when Mailbox is open")
-AssertEq(resMailOpen, "FILLED", "Returns FILLED")
-AssertEq(tabClicked, 2, "Switches Mailbox to Send Mail tab")
-AssertEq(filledTo, "Golddigger Tips", "Fills SendMailNameEditBox with 'Golddigger Tips'")
-Assert(filledSub ~= nil and filledSub:find("FamilyLine") ~= nil, "Fills default subject when empty")
-_G.MailFrame = nil
-_G.MailFrameTab_OnClick = nil
-_G.SendMailNameEditBox = nil
-_G.SendMailSubjectEditBox = nil
-
--- DismissForever permanently suppresses popup
-ns.SupportPopup.DismissForever()
-AssertEq(ns.SupportPopup.IsShown(), false, "DismissForever hides SupportPopup")
-ns.SupportPopup.ResetSessionForTests()
-local shownAfterDismiss, reasonDismiss = ns.SupportPopup.RecordUse(tNow + (60 * 86400))
-AssertEq(shownAfterDismiss, false, "DismissForever permanently prevents popup")
-AssertEq(reasonDismiss, "DISMISSED", "Returns DISMISSED forever")
 
 -- ============================================================
 -- 14. Full UI Management (Zero Slash Commands Needed) & Blizzard Options
