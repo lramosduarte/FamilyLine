@@ -2,7 +2,7 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-25
 
 ### Added
 - **100% UI Management (Zero Slash Commands Required):**

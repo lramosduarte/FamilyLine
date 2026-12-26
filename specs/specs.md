@@ -1,6 +1,6 @@
 # FamilyLine — Product & Technical Specification
 
-> **Status:** v0.1.0 Released | v0.2.0 Feature-Complete (Phase 7 Visual Diagrams + Full i18n & `FamilyLine_Locale_ptBR`)  
+> **Status:** v0.3.0 Released (Full UI Management, Phase 7 Visual Diagrams, i18n & `FamilyLine_Locale_ptBR`)  
 > **Addon Name:** `FamilyLine` (Slash commands: `/fl`, `/familyline`; Sync prefix: `FamLn1`; Public API: `FamilyLineAPI`)  
 > **Target Client:** World of Warcraft: Forever (`## Interface: 16001, 16002, 16003`, 12.0/Midnight UI engine)  
 > **Default Language:** English (`enUS`) — core, docs, UI, and tests are 100% English; translations ship only as optional satellite extension addons (`FamilyLine_Locale_*`).
