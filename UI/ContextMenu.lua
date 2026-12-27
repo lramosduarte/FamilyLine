@@ -84,7 +84,8 @@ function ContextMenu.BuildMenuEntries(tag, rootDescription, contextData)
                 show = ok and (res and true or false)
             end
             if show then
-                rootDescription:CreateButton(act.label, function()
+                local lbl = (act.locKey and ns.L[act.locKey]) or act.label
+                rootDescription:CreateButton(lbl, function()
                     pcall(act.onClick, ctx)
                 end)
             end

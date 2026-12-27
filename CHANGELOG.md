@@ -2,6 +2,25 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [0.4.0] - 2026-12-27
+
+### Added
+- **Modular Core & Monorepo Satellite Extensions (`FamilyLineAPI` v2):**
+  - Expanded `FamilyLineAPI` to **v2** (`API_VERSION = 2`) with extension lifecycle (`onEnable`/`onDisable`), runtime enable/disable toggling, isolated account/character storage (`GetExtensionDB`/`GetExtensionCharDB`), dynamic settings options (`RegisterSettingsOption`), read-only Core query facade, generic enemy hooks (`RegisterEnemyLedgerContributor`, `RegisterEnemyCatalogProvider`, `RegisterEnemyFilter`, `RegisterEnemySortMode`), dynamic slash subcommands (`RegisterSlashCommand`), and extension localization strings (`RegisterExtensionStrings`).
+  - Added **`/fl ext [list|enable <id>|disable <id>]`** slash command and live **Installed Modules** / **Extension Settings** controls in `/fl` → `Network` and Blizzard `Options > AddOns > FamilyLine`.
+  - Added per-module and per-extension specifications (`specs/modules/*.md`, `specs/extensions/*.md`, `specs/extensions/template.md`) for clean subcontext isolation.
+- **Bundled Optional Satellite Addons (`.pkgmeta` `move-folders`):**
+  - **`FamilyLine_Diagrams`:** Extracted interactive **Family Tree** and **Diplomacy & Feuds** canvas (`LayoutEngine.lua` + `DiagramsTab.lua`) into an independent optional addon.
+  - **`FamilyLine_HeadHunter`:** Extracted strictly read-only in-memory `HeadHunter_DB` outlaw/bounty bridge into an independent optional addon using `FamilyLineAPI` v2 hooks.
+  - **`FamilyLine_QuestSync`:** Extracted House quest comparison and `QuestieDB` v7 recursive prerequisite catch-up solver into an independent optional addon.
+
+### Changed
+- **Core Decoupling & Schema v2 Migration:**
+  - Removed all hardcoded extension references and `OptionalDeps` from `FamilyLine` Core (`Core/Reputation.lua`, `Core/Sync.lua`, `UI/LedgerFrame.lua`, `UI/Tooltip.lua`, `Bootstrap.lua`, `FamilyLine.toc`).
+  - Generalized P2P anti-flood protection in `Core/Sync.lua` so all external extension-ingested PvP events stay local-only by default.
+  - Added automatic, idempotent **SavedVariables v1 → v2 migration** preserving existing `HeadHunter` tooltip preferences and `QuestSync` snapshots seamlessly.
+- **Modular Offline Test Suite:** Expanded offline LuaJIT test suite to **620 passing assertions** covering Core-only mode, isolated extension `.toc` suites (`Tests/test_ext_*.lua`), live runtime toggling, v1→v2 migration, `.pkgmeta` packaging, and `enUS`/`ptBR` parity.
+
 ## [0.3.1] - 2026-12-26
 
 ### Removed

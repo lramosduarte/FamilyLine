@@ -351,6 +351,13 @@ end
 -- ============================================================
 -- Digest & Peer LRU Cache (Ring 3 Mesh)
 -- ============================================================
+local function IsP2PRelayableEvent(ev)
+    if not ev then return false end
+    if ev.localOnly then return false end
+    local src = ev.source or "local"
+    return (src == "local" or src == "p2p" or src == "sync")
+end
+
 function Sync.ComputeDigest()
     local db = ns.DB.GetAccountDB()
     local hKeys = {}
@@ -362,7 +369,7 @@ function Sync.ComputeDigest()
     local newestEventTs = 0
     local eventCount = 0
     for _, ev in pairs(db.events or {}) do
-        if ev.source ~= "headhunter" then -- HeadHunter defaults to local enrichment (anti-flood)
+        if IsP2PRelayableEvent(ev) then -- External extension events default to local enrichment (anti-flood)
             eventCount = eventCount + 1
             if (ev.ts or 0) > newestEventTs then
                 newestEventTs = ev.ts
@@ -707,10 +714,10 @@ function Sync.SendDeltaToPeer(targetFullName, sinceTs)
         sent = sent + 1
     end
 
-    -- Send recent non-headhunter PvP events newer than sinceTs (capped at MAX_DELTA_EVENTS)
+    -- Send recent relayable PvP events newer than sinceTs (capped at MAX_DELTA_EVENTS)
     local candidates = {}
     for _, ev in pairs(db.events or {}) do
-        if (ev.ts or 0) > (sinceTs or 0) and ev.source ~= "headhunter" then
+        if (ev.ts or 0) > (sinceTs or 0) and IsP2PRelayableEvent(ev) then
             candidates[#candidates + 1] = ev
         end
     end

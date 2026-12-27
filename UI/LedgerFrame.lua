@@ -8,8 +8,8 @@ local blizzPanel = nil
 local activeTabId = "myhouse"
 local enemyPeriod = "weekly" -- "weekly" | "monthly" | "allTime"
 local enemySearch = ""
-local enemyWantedOnly = false
-local enemySortBy = "kills"  -- "kills" | "recent" | "score" | "name" | "wanted"
+local activeEnemyFilterId = nil -- nil or registered EnemyFilter id (e.g. "wanted_only")
+local enemySortBy = "kills"  -- "kills" | "recent" | "score" | "name" | <extSortId>
 local enemyPage = 1
 local ENEMY_PAGE_SIZE = 11
 local cachedEnemyList = nil
@@ -22,18 +22,44 @@ local ROSTER_PAGE_SIZE = 7
 local locBindings = {}
 local localeHooked = false
 
-local SORT_CYCLE = { "kills", "recent", "score", "wanted", "name" }
-local SORT_LOC_KEYS = {
-    kills = "ENEMIES_SORT_KILLS",
-    recent = "ENEMIES_SORT_RECENT",
-    score = "ENEMIES_SORT_SCORE",
-    wanted = "ENEMIES_SORT_WANTED",
-    name = "ENEMIES_SORT_NAME",
+local CORE_SORT_MODES = {
+    { id = "kills",  locKey = "ENEMIES_SORT_KILLS" },
+    { id = "recent", locKey = "ENEMIES_SORT_RECENT" },
+    { id = "score",  locKey = "ENEMIES_SORT_SCORE" },
+    { id = "name",   locKey = "ENEMIES_SORT_NAME" },
 }
 
+local function GetAllEnemySortModes()
+    local modes = {}
+    for i = 1, #CORE_SORT_MODES do
+        modes[#modes + 1] = CORE_SORT_MODES[i]
+    end
+    if ns.Ext and ns.Ext.GetEnemySortModes then
+        local extModes = ns.Ext.GetEnemySortModes()
+        for i = 1, #extModes do
+            modes[#modes + 1] = extModes[i]
+        end
+    end
+    return modes
+end
+
+local function FindEnemySortMode(sortId)
+    local target = (sortId or "kills"):lower()
+    local modes = GetAllEnemySortModes()
+    for i = 1, #modes do
+        if modes[i].id:lower() == target then
+            return modes[i]
+        end
+    end
+    return CORE_SORT_MODES[1]
+end
+
 local function GetSortLabel(sortId)
-    local key = SORT_LOC_KEYS[sortId]
-    return key and ns.L[key] or sortId
+    local mode = FindEnemySortMode(sortId)
+    if mode.locKey then
+        return ns.L[mode.locKey]
+    end
+    return mode.label or mode.id
 end
 
 local function BindLoc(widget, key)
@@ -163,54 +189,127 @@ function Ledger.PaginateList(list, page, pageSize)
 end
 
 -- Pure query helpers (100% unit-testable in LuaJIT)
-function Ledger.QueryEnemyFamilies(period, searchQuery, wantedOnly, sortBy)
+-- filterIdOrWantedOnly: nil/false = no filter; true = "wanted_only" (compat); string = registered EnemyFilter id
+function Ledger.QueryEnemyFamilies(period, searchQuery, filterIdOrWantedOnly, sortBy)
     local db = ns.DB.GetAccountDB()
     local q = (searchQuery and searchQuery:lower():match("^%s*(.-)%s*$")) or ""
     local p = period or "weekly"
     local sBy = (sortBy or "kills"):lower()
     local list = {}
 
+    local filterId = nil
+    if type(filterIdOrWantedOnly) == "string" and filterIdOrWantedOnly ~= "" then
+        filterId = filterIdOrWantedOnly
+    elseif filterIdOrWantedOnly == true then
+        filterId = "wanted_only"
+    end
+
+    local activeFilter = nil
+    if filterId and ns.Ext and ns.Ext.GetEnemyFilters then
+        local filters = ns.Ext.GetEnemyFilters()
+        for i = 1, #filters do
+            if filters[i].id == filterId then
+                activeFilter = filters[i]
+                break
+            end
+        end
+    end
+
+    local providers = (ns.Ext and ns.Ext.GetEnemyCatalogProviders) and ns.Ext.GetEnemyCatalogProviders() or {}
     local keys = {}
     for key in pairs(db.enemyFamilies or {}) do
         keys[key] = true
     end
-    if ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable() then
-        for key in pairs(ns.HeadhunterAdapter.GetAllFamilies()) do
-            keys[key] = true
-        end
-    end
-
-    local hasHH = ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable()
-    for key in pairs(keys) do
-        local matchQuery = (q == "") or key:find(q, 1, true)
-        if matchQuery then
-            local hhSum = hasHH and ns.HeadhunterAdapter.GetFamilyWantedSummary(key) or nil
-            local isWanted = (hhSum and hhSum.isWanted) and true or false
-            if not wantedOnly or isWanted then
-                local led = ns.Reputation.GetEnemyLedger(key)
-                if led then
-                    local win = led[p] or led.weekly
-                    list[#list + 1] = {
-                        surname = led.surname,
-                        surnameKey = led.surnameKey,
-                        score = led.score,
-                        tier = led.tier,
-                        kills = win.killsAgainstFaction or 0,
-                        houseKills = win.killsAgainstMyHouse or 0,
-                        ourKills = win.deathsToFaction or 0,
-                        topTag = led.topTags[1] and led.topTags[1].id or nil,
-                        uniqueReporters = led.uniqueReporters,
-                        lastEventTs = led.lastEventTs or 0,
-                        isWanted = isWanted,
-                        wantedRankOrder = (hhSum and hhSum.highestRankOrder) or 0,
-                        wantedRank = hhSum and hhSum.highestRankLabel or nil,
-                    }
+    for i = 1, #providers do
+        local prov = providers[i].provider
+        if type(prov.listSurnames) == "function" then
+            local ok, extraKeys = pcall(prov.listSurnames)
+            if ok and type(extraKeys) == "table" then
+                for k, v in pairs(extraKeys) do
+                    local rawSk = (type(k) == "string") and k or (type(v) == "string" and v or nil)
+                    local sk = rawSk and ns.Api.NormalizeSurnameKey(rawSk) or nil
+                    if sk then keys[sk] = true end
                 end
             end
         end
     end
 
+    for key in pairs(keys) do
+        local matchQuery = (q == "") or key:find(q, 1, true)
+        if matchQuery then
+            local led = ns.Reputation.GetEnemyLedger(key)
+            if led then
+                local win = led[p] or led.weekly
+                local entry = {
+                    surname = led.surname,
+                    surnameKey = led.surnameKey,
+                    score = led.score,
+                    tier = led.tier,
+                    kills = win.killsAgainstFaction or 0,
+                    houseKills = win.killsAgainstMyHouse or 0,
+                    ourKills = win.deathsToFaction or 0,
+                    topTag = led.topTags[1] and led.topTags[1].id or nil,
+                    uniqueReporters = led.uniqueReporters,
+                    lastEventTs = led.lastEventTs or 0,
+                    isWanted = false,
+                    wantedRankOrder = 0,
+                    wantedRank = nil,
+                    badgeText = nil,
+                    extMeta = {},
+                }
+
+                for i = 1, #providers do
+                    local extId = providers[i].extId
+                    local prov = providers[i].provider
+                    if type(prov.getMetadata) == "function" then
+                        local ok, meta = pcall(prov.getMetadata, key)
+                        if ok and type(meta) == "table" then
+                            entry.extMeta[extId] = meta
+                            if meta.isWanted then entry.isWanted = true end
+                            if (meta.wantedRankOrder or 0) > entry.wantedRankOrder then
+                                entry.wantedRankOrder = meta.wantedRankOrder
+                                entry.wantedRank = meta.wantedRank
+                            end
+                            if not entry.badgeText and type(meta.badgeText) == "string" and meta.badgeText ~= "" then
+                                entry.badgeText = meta.badgeText
+                            end
+                        end
+                    end
+                end
+
+                local passFilter = true
+                if activeFilter then
+                    local ok, res = pcall(activeFilter.predicate, entry)
+                    passFilter = ok and (res and true or false)
+                elseif filterId == "wanted_only" then
+                    passFilter = entry.isWanted
+                end
+
+                if passFilter then
+                    list[#list + 1] = entry
+                end
+            end
+        end
+    end
+
+    local extSort = nil
+    if ns.Ext and ns.Ext.GetEnemySortModes then
+        local extModes = ns.Ext.GetEnemySortModes()
+        for i = 1, #extModes do
+            if extModes[i].id:lower() == sBy then
+                extSort = extModes[i]
+                break
+            end
+        end
+    end
+
     table.sort(list, function(a, b)
+        if extSort and type(extSort.compare) == "function" then
+            local ok, res = pcall(extSort.compare, a, b)
+            if ok and res ~= nil then
+                return res
+            end
+        end
         if sBy == "recent" then
             if a.lastEventTs ~= b.lastEventTs then return a.lastEventTs > b.lastEventTs end
             if a.kills ~= b.kills then return a.kills > b.kills end
@@ -740,21 +839,37 @@ local function BuildEnemiesPanel(panel)
     CreateButton(panel, "ENEMIES_BTN_ALLTIME", 314, -20, 68, 20, function() enemyPeriod = "allTime"; ResetAndRefresh() end)
 
     panel.sortBtn = CreateButton(panel, nil, 386, -20, 120, 20, function()
+        local modes = GetAllEnemySortModes()
         local nextIdx = 1
-        for i = 1, #SORT_CYCLE do
-            if SORT_CYCLE[i] == enemySortBy then
-                nextIdx = (i % #SORT_CYCLE) + 1
+        for i = 1, #modes do
+            if modes[i].id:lower() == enemySortBy:lower() then
+                nextIdx = (i % #modes) + 1
                 break
             end
         end
-        enemySortBy = SORT_CYCLE[nextIdx]
+        enemySortBy = modes[nextIdx] and modes[nextIdx].id or "kills"
         ResetAndRefresh()
     end)
 
-    panel.wantedBtn = CreateButton(panel, nil, 512, -20, 114, 20, function()
-        enemyWantedOnly = not enemyWantedOnly
+    panel.extFilterBtn = CreateButton(panel, nil, 512, -20, 114, 20, function()
+        local filters = (ns.Ext and ns.Ext.GetEnemyFilters) and ns.Ext.GetEnemyFilters() or {}
+        if #filters == 0 then
+            activeEnemyFilterId = nil
+        elseif activeEnemyFilterId == nil then
+            activeEnemyFilterId = filters[1].id
+        else
+            local nextId = nil
+            for i = 1, #filters do
+                if filters[i].id == activeEnemyFilterId then
+                    nextId = filters[i + 1] and filters[i + 1].id or nil
+                    break
+                end
+            end
+            activeEnemyFilterId = nextId
+        end
         ResetAndRefresh()
     end)
+    panel.wantedBtn = panel.extFilterBtn
 
     panel.rows = CreateRowPool(panel, -50, ENEMY_PAGE_SIZE, 21)
 
@@ -842,10 +957,15 @@ local function BuildEnemiesPanel(panel)
             local item = pg.items[i]
             if item then
                 local tagStr = item.topTag and (" [" .. item.topTag .. "]") or ""
-                local wantedStr = item.isWanted and " |cffff3333[WANTED]|r" or ""
+                local badgeStr = ""
+                if type(item.badgeText) == "string" and item.badgeText ~= "" then
+                    badgeStr = " " .. item.badgeText
+                elseif item.isWanted then
+                    badgeStr = " |cffff3333[WANTED]|r"
+                end
                 row.text:SetText(string.format(
                     L.ENEMIES_ROW_FMT,
-                    item.surname, wantedStr, item.tier.color, item.tier.label, item.score,
+                    item.surname, badgeStr, item.tier.color, item.tier.label, item.score,
                     item.kills, item.houseKills, item.ourKills, tagStr
                 ))
                 row:SetScript("OnClick", function()
@@ -860,20 +980,41 @@ local function BuildEnemiesPanel(panel)
 
     function panel.Refresh()
         local L = ns.L
-        local hasHH = ns.HeadhunterAdapter and ns.HeadhunterAdapter.IsAvailable()
-        if panel.wantedBtn then
-            if hasHH then
-                panel.wantedBtn:SetText(enemyWantedOnly and L.ENEMIES_WANTED_ON or L.ENEMIES_WANTED_OFF)
-                panel.wantedBtn:Show()
+        local filters = (ns.Ext and ns.Ext.GetEnemyFilters) and ns.Ext.GetEnemyFilters() or {}
+        if panel.extFilterBtn then
+            if #filters > 0 then
+                local activeDef = nil
+                for i = 1, #filters do
+                    if filters[i].id == activeEnemyFilterId then
+                        activeDef = filters[i]
+                        break
+                    end
+                end
+                if activeEnemyFilterId and not activeDef then
+                    activeEnemyFilterId = nil
+                end
+                if activeDef then
+                    local lbl = (activeDef.activeLocKey and L[activeDef.activeLocKey])
+                        or activeDef.activeLabel
+                        or ("|cffff4444" .. ((activeDef.locKey and L[activeDef.locKey]) or activeDef.label) .. ": On|r")
+                    panel.extFilterBtn:SetText(lbl)
+                else
+                    local firstDef = filters[1]
+                    local lbl = (firstDef.locKey and L[firstDef.locKey]) or firstDef.label
+                    panel.extFilterBtn:SetText(lbl)
+                end
+                panel.extFilterBtn:Show()
             else
-                enemyWantedOnly = false
-                panel.wantedBtn:Hide()
+                activeEnemyFilterId = nil
+                panel.extFilterBtn:Hide()
             end
         end
         if panel.sortBtn then
+            local validSort = FindEnemySortMode(enemySortBy)
+            enemySortBy = validSort.id
             panel.sortBtn:SetText(string.format(L.ENEMIES_SORT_BTN_FMT, GetSortLabel(enemySortBy)))
         end
-        cachedEnemyList = Ledger.QueryEnemyFamilies(enemyPeriod, enemySearch, enemyWantedOnly, enemySortBy)
+        cachedEnemyList = Ledger.QueryEnemyFamilies(enemyPeriod, enemySearch, activeEnemyFilterId, enemySortBy)
         panel.RenderPageOnly()
     end
 end
@@ -968,18 +1109,17 @@ local function BuildAlliesPanel(panel)
     end
 end
 
-local function BuildQuestSyncPlaceholder(panel)
-    panel.infoText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    panel.infoText:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -24)
-    panel.infoText:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -16, -24)
-    panel.infoText:SetJustifyH("LEFT")
-
-    function panel.Refresh()
-        if ns.QuestSyncTab and ns.QuestSyncTab.RenderInto then
-            ns.QuestSyncTab.RenderInto(panel)
-            return
-        end
+local function CreateExtensionCheckbox(parent, x, y)
+    local ok, cb = pcall(CreateFrame, "CheckButton", nil, parent, "UICheckButtonTemplate")
+    if not ok or not cb then
+        cb = CreateFrame("CheckButton", nil, parent)
     end
+    cb:SetSize(20, 20)
+    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    cb.label = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    cb.label:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    cb:Hide()
+    return cb
 end
 
 local function BuildNetworkPanel(panel)
@@ -998,32 +1138,42 @@ local function BuildNetworkPanel(panel)
             ns.Warn(string.format(ns.L.NET_ERR_INSPECT, tostring(err)))
         end
     end)
-    panel.scanHHBtn = CreateButton(panel, "NET_BTN_SCAN_HH", 250, -56, 128, 22, function()
-        local ok, repCount, famCount = ns.HeadhunterIngestor.RunScan()
-        if ok then
-            ns.Print(string.format(ns.L.NET_HH_SCANNED, repCount or 0, famCount or 0))
-            panel.Refresh()
-        else
-            ns.Warn(ns.L.NET_HH_UNAVAILABLE)
-        end
-    end)
-    panel.langBtn = CreateButton(panel, nil, 384, -56, 234, 22, function()
+    panel.langBtn = CreateButton(panel, nil, 250, -56, 234, 22, function()
         Ledger.CycleLanguage()
     end)
 
-    -- Settings Checkboxes (replaces /fl debug and exposes tooltip preferences)
+    -- Core Settings Checkboxes
     panel.cbUnverified = CreateSettingCheckbox(panel, "NET_OPT_UNVERIFIED_TIP", "showUnverifiedTooltip", 14, -84)
-    panel.cbHHTip = CreateSettingCheckbox(panel, "NET_OPT_HH_TIP", "showHeadhunterTooltip", 14, -106)
-    panel.cbDebug = CreateSettingCheckbox(panel, "NET_OPT_DEBUG", "debug", 14, -128)
+    panel.cbDebug = CreateSettingCheckbox(panel, "NET_OPT_DEBUG", "debug", 14, -106)
+
+    -- Dynamic Extension Settings pool (up to 3 checkboxes on left column)
+    panel.extSettingChecks = {}
+    for i = 1, 3 do
+        panel.extSettingChecks[i] = CreateExtensionCheckbox(panel, 14, -128 - ((i - 1) * 20))
+    end
+
+    -- Dynamic Installed Modules Toggle pool (right column)
+    panel.modHdr = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    panel.modHdr:SetPoint("TOPLEFT", panel, "TOPLEFT", 356, -86)
+    BindLoc(panel.modHdr, "NET_MODULES_HDR")
+
+    panel.modEmptyText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    panel.modEmptyText:SetPoint("TOPLEFT", panel, "TOPLEFT", 356, -104)
+    BindLoc(panel.modEmptyText, "NET_MODULES_NONE")
+
+    panel.modChecks = {}
+    for i = 1, 5 do
+        panel.modChecks[i] = CreateExtensionCheckbox(panel, 356, -102 - ((i - 1) * 20))
+    end
 
     panel.langHint = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    panel.langHint:SetPoint("TOPLEFT", panel, "TOPLEFT", 360, -88)
-    panel.langHint:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -14, -88)
+    panel.langHint:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -192)
+    panel.langHint:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -14, -192)
     panel.langHint:SetJustifyH("LEFT")
     BindLoc(panel.langHint, "NET_LANG_HINT")
 
     panel.logText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    panel.logText:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -158)
+    panel.logText:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -210)
     panel.logText:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, 14)
     panel.logText:SetJustifyH("LEFT")
     panel.logText:SetJustifyV("TOP")
@@ -1032,50 +1182,81 @@ local function BuildNetworkPanel(panel)
         local L = ns.L
         local counts = ns.DB.GetCounts()
         local settings = ns.DB.GetSettings()
-        local qdb = (type(_G.GetLibQuestieDB) == "function") and "QuestieDB" or nil
-        local hh = (type(_G.HeadHunter_DB) == "table") and "HeadHunter" or nil
-        local deps = {}
-        if qdb then deps[#deps + 1] = qdb end
-        if hh then deps[#deps + 1] = hh end
-
-        if panel.scanHHBtn then
-            if hh then panel.scanHHBtn:Show() else panel.scanHHBtn:Hide() end
+        local extList = (ns.Ext and ns.Ext.GetExtensionList) and ns.Ext.GetExtensionList() or {}
+        local activeExts = {}
+        for i = 1, #extList do
+            if extList[i].enabled then
+                activeExts[#activeExts + 1] = extList[i].id
+            end
         end
+
         if panel.langBtn then
             panel.langBtn:SetText(string.format(L.NET_LANG_BTN_FMT, GetLanguageDisplayLabel()))
         end
         if panel.cbUnverified and panel.cbUnverified.SetChecked then
             panel.cbUnverified:SetChecked(settings.showUnverifiedTooltip ~= false)
         end
-        if panel.cbHHTip and panel.cbHHTip.SetChecked then
-            panel.cbHHTip:SetChecked(settings.showHeadhunterTooltip ~= false)
-        end
         if panel.cbDebug and panel.cbDebug.SetChecked then
             panel.cbDebug:SetChecked(settings.debug == true)
+        end
+
+        -- Refresh dynamic Extension Settings checkboxes
+        local extOpts = (ns.Ext and ns.Ext.GetSettingsOptions) and ns.Ext.GetSettingsOptions() or {}
+        for i = 1, #panel.extSettingChecks do
+            local cb = panel.extSettingChecks[i]
+            local opt = extOpts[i]
+            if opt and opt.type == "checkbox" then
+                local lbl = (opt.locKey and L[opt.locKey]) or opt.label
+                cb.label:SetText(lbl)
+                if cb.SetChecked then
+                    cb:SetChecked(ns.Ext.GetExtensionSetting(opt.extId, opt.key, opt.default) == true)
+                end
+                cb:SetScript("OnClick", function(self)
+                    local val = self.GetChecked and (self:GetChecked() and true or false) or false
+                    ns.Ext.SetExtensionSetting(opt.extId, opt.key, val)
+                end)
+                cb:Show()
+            else
+                cb:Hide()
+            end
+        end
+
+        -- Refresh dynamic Installed Modules toggle checkboxes
+        if #extList == 0 then
+            panel.modEmptyText:Show()
+        else
+            panel.modEmptyText:Hide()
+        end
+        for i = 1, #panel.modChecks do
+            local cb = panel.modChecks[i]
+            local m = extList[i]
+            if m then
+                cb.label:SetText(string.format("%s (v%s)", m.name, m.version))
+                if cb.SetChecked then cb:SetChecked(m.enabled == true) end
+                cb:SetScript("OnClick", function(self)
+                    local want = self.GetChecked and (self:GetChecked() and true or false) or false
+                    ns.Ext.SetExtensionEnabled(m.id, want)
+                end)
+                cb:Show()
+            else
+                cb:Hide()
+            end
         end
 
         panel.statsText:SetText(string.format(
             L.NET_STATS_FMT,
             ns.Sync.GetPeerCount(), ns.Sync.stats.sentPackets, ns.Sync.stats.receivedMessages, ns.Sync.GetQueueLength(),
             counts.houses, counts.enemyFamilies, counts.events,
-            #deps > 0 and table.concat(deps, ", ") or L.NET_DEPS_NONE
+            #activeExts > 0 and table.concat(activeExts, ", ") or L.NET_DEPS_NONE
         ))
 
         local log = ns.DB.GetAccountDB().debugLog or {}
         local recent = {}
-        local startIdx = math.max(1, #log - 11)
+        local startIdx = math.max(1, #log - 9)
         for i = #log, startIdx, -1 do
             recent[#recent + 1] = log[i]
         end
         panel.logText:SetText(L.NET_LOG_HDR .. "\n" .. table.concat(recent, "\n"))
-    end
-end
-
-local function BuildDiagramsPanel(panel)
-    function panel.Refresh()
-        if ns.DiagramsTab and ns.DiagramsTab.RenderInto then
-            ns.DiagramsTab.RenderInto(panel)
-        end
     end
 end
 
@@ -1118,22 +1299,69 @@ function Ledger.RegisterBlizzardSettings()
     end)
 
     panel.cbUnverified = CreateSettingCheckbox(panel, "NET_OPT_UNVERIFIED_TIP", "showUnverifiedTooltip", 16, -104)
-    panel.cbHHTip = CreateSettingCheckbox(panel, "NET_OPT_HH_TIP", "showHeadhunterTooltip", 16, -130)
-    panel.cbDebug = CreateSettingCheckbox(panel, "NET_OPT_DEBUG", "debug", 16, -156)
+    panel.cbDebug = CreateSettingCheckbox(panel, "NET_OPT_DEBUG", "debug", 16, -130)
+
+    panel.extSettingChecks = {}
+    for i = 1, 5 do
+        panel.extSettingChecks[i] = CreateExtensionCheckbox(panel, 16, -158 - ((i - 1) * 24))
+    end
+
+    panel.modHdr = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.modHdr:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -290)
+    BindLoc(panel.modHdr, "NET_MODULES_HDR")
+
+    panel.modChecks = {}
+    for i = 1, 6 do
+        panel.modChecks[i] = CreateExtensionCheckbox(panel, 16, -312 - ((i - 1) * 24))
+    end
 
     function panel.Refresh()
+        local L = ns.L
         local settings = ns.DB and ns.DB.GetSettings() or {}
         if panel.langBtn then
-            panel.langBtn:SetText(string.format(ns.L.NET_LANG_BTN_FMT, GetLanguageDisplayLabel()))
+            panel.langBtn:SetText(string.format(L.NET_LANG_BTN_FMT, GetLanguageDisplayLabel()))
         end
         if panel.cbUnverified and panel.cbUnverified.SetChecked then
             panel.cbUnverified:SetChecked(settings.showUnverifiedTooltip ~= false)
         end
-        if panel.cbHHTip and panel.cbHHTip.SetChecked then
-            panel.cbHHTip:SetChecked(settings.showHeadhunterTooltip ~= false)
-        end
         if panel.cbDebug and panel.cbDebug.SetChecked then
             panel.cbDebug:SetChecked(settings.debug == true)
+        end
+
+        local extOpts = (ns.Ext and ns.Ext.GetSettingsOptions) and ns.Ext.GetSettingsOptions() or {}
+        for i = 1, #panel.extSettingChecks do
+            local cb = panel.extSettingChecks[i]
+            local opt = extOpts[i]
+            if opt and opt.type == "checkbox" then
+                cb.label:SetText((opt.locKey and L[opt.locKey]) or opt.label)
+                if cb.SetChecked then
+                    cb:SetChecked(ns.Ext.GetExtensionSetting(opt.extId, opt.key, opt.default) == true)
+                end
+                cb:SetScript("OnClick", function(self)
+                    local val = self.GetChecked and (self:GetChecked() and true or false) or false
+                    ns.Ext.SetExtensionSetting(opt.extId, opt.key, val)
+                end)
+                cb:Show()
+            else
+                cb:Hide()
+            end
+        end
+
+        local extList = (ns.Ext and ns.Ext.GetExtensionList) and ns.Ext.GetExtensionList() or {}
+        for i = 1, #panel.modChecks do
+            local cb = panel.modChecks[i]
+            local m = extList[i]
+            if m then
+                cb.label:SetText(string.format("%s (v%s) - %s", m.name, m.version, m.category))
+                if cb.SetChecked then cb:SetChecked(m.enabled == true) end
+                cb:SetScript("OnClick", function(self)
+                    local want = self.GetChecked and (self:GetChecked() and true or false) or false
+                    ns.Ext.SetExtensionEnabled(m.id, want)
+                end)
+                cb:Show()
+            else
+                cb:Hide()
+            end
         end
     end
 
@@ -1215,13 +1443,13 @@ local function EnsureFrame()
     f.tabButtons = {}
 
     local coreTabs = {
-        { id = "myhouse",   locKey = "TAB_MY_HOUSE",   builder = BuildMyHousePanel,         w = 88 },
-        { id = "enemies",   locKey = "TAB_ENEMIES",    builder = BuildEnemiesPanel,         w = 82 },
-        { id = "allies",    locKey = "TAB_ALLIES",     builder = BuildAlliesPanel,          w = 74 },
-        { id = "diagrams",  locKey = "TAB_DIAGRAMS",   builder = BuildDiagramsPanel,        w = 86 },
-        { id = "questsync", locKey = "TAB_QUEST_SYNC", builder = BuildQuestSyncPlaceholder, w = 90 },
-        { id = "network",   locKey = "TAB_NETWORK",    builder = BuildNetworkPanel,         w = 76 },
+        { id = "myhouse", locKey = "TAB_MY_HOUSE", builder = BuildMyHousePanel, w = 88 },
+        { id = "enemies", locKey = "TAB_ENEMIES",  builder = BuildEnemiesPanel, w = 82 },
+        { id = "allies",  locKey = "TAB_ALLIES",   builder = BuildAlliesPanel,  w = 74 },
+        { id = "network", locKey = "TAB_NETWORK",  builder = BuildNetworkPanel, w = 76 },
     }
+    f.coreTabs = coreTabs
+    f.extTabIds = {}
 
     local xPos = 12
     for i = 1, #coreTabs do
@@ -1238,12 +1466,63 @@ local function EnsureFrame()
         f.tabButtons[t.id] = btn
         xPos = xPos + t.w + 5
     end
+    f.extTabsStartX = xPos
 
-    -- Append any dynamic extension tabs registered via FamilyLineAPI.RegisterMainTab
+    f:Hide()
+    frame = f
+    Ledger.SyncExtensionTabs()
+
+    if not localeHooked then
+        localeHooked = true
+        ns.RegisterCallback("LOCALE_CHANGED", function()
+            Ledger.RefreshLocale()
+        end)
+        ns.RegisterCallback("SETTINGS_CHANGED", function()
+            if blizzPanel and blizzPanel.Refresh then blizzPanel.Refresh() end
+            if frame and frame.panels and frame.panels.network and frame.panels.network.Refresh then
+                frame.panels.network.Refresh()
+            end
+        end)
+        ns.RegisterCallback("MAIN_TABS_CHANGED", function()
+            Ledger.SyncExtensionTabs()
+        end)
+        ns.RegisterCallback("EXTENSION_TOGGLED", function()
+            Ledger.SyncExtensionTabs()
+            if blizzPanel and blizzPanel.Refresh then blizzPanel.Refresh() end
+            if frame and frame.panels and frame.panels.enemies and frame.panels.enemies.Refresh and activeTabId == "enemies" then
+                frame.panels.enemies.Refresh()
+            end
+            if frame and frame.panels and frame.panels.network and frame.panels.network.Refresh then
+                frame.panels.network.Refresh()
+            end
+        end)
+    end
+
+    return frame
+end
+
+function Ledger.SyncExtensionTabs()
+    if not frame then return end
+    local f = frame
+    local xPos = f.extTabsStartX or 350
+
+    -- Hide all previously registered extension tab buttons first
+    for extTabId in pairs(f.extTabIds or {}) do
+        if f.tabButtons[extTabId] and f.tabButtons[extTabId].Hide then
+            f.tabButtons[extTabId]:Hide()
+        end
+    end
+
+    local activeStillValid = false
+    for i = 1, #(f.coreTabs or {}) do
+        if f.coreTabs[i].id == activeTabId then activeStillValid = true end
+    end
+
     if ns.Ext and ns.Ext.GetMainTabs then
-        local extTabs = ns.Ext.GetMainTabs()
+        local extTabs = ns.Ext.GetMainTabs(false)
         for i = 1, #extTabs do
             local et = extTabs[i]
+            f.extTabIds[et.id] = et
             if not f.panels[et.id] then
                 local p = CreateFrame("Frame", nil, f.content)
                 p:SetAllPoints(f.content)
@@ -1257,32 +1536,31 @@ local function EnsureFrame()
                     end
                 end
                 f.panels[et.id] = p
-                local btn = CreateButton(f, nil, xPos, -38, 96, 22, function()
+            end
+
+            local w = et.width or 92
+            local btn = f.tabButtons[et.id]
+            if not btn then
+                btn = CreateButton(f, nil, xPos, -38, w, 22, function()
                     Ledger.SelectTab(et.id)
                 end)
-                btn:SetText(et.label)
                 f.tabButtons[et.id] = btn
-                xPos = xPos + 100
+            else
+                if btn.ClearAllPoints then btn:ClearAllPoints() end
+                if btn.SetPoint then btn:SetPoint("TOPLEFT", f, "TOPLEFT", xPos, -38) end
+                if btn.SetSize then btn:SetSize(w, 22) end
             end
+            local lbl = (et.locKey and ns.L[et.locKey]) or et.label
+            btn:SetText(lbl)
+            btn:Show()
+            xPos = xPos + w + 5
+            if et.id == activeTabId then activeStillValid = true end
         end
     end
 
-    if not localeHooked then
-        localeHooked = true
-        ns.RegisterCallback("LOCALE_CHANGED", function()
-            Ledger.RefreshLocale()
-        end)
-        ns.RegisterCallback("SETTINGS_CHANGED", function()
-            if blizzPanel and blizzPanel.Refresh then blizzPanel.Refresh() end
-            if frame and frame.panels and frame.panels.network and frame.panels.network.Refresh then
-                frame.panels.network.Refresh()
-            end
-        end)
+    if not activeStillValid and f.IsShown and f:IsShown() then
+        Ledger.SelectTab("myhouse")
     end
-
-    f:Hide()
-    frame = f
-    return frame
 end
 
 function Ledger.RefreshLocale()
@@ -1292,6 +1570,7 @@ function Ledger.RefreshLocale()
             b.widget:SetText(ns.L[b.key])
         end
     end
+    Ledger.SyncExtensionTabs()
     if blizzPanel and blizzPanel.Refresh then
         blizzPanel.Refresh()
     end

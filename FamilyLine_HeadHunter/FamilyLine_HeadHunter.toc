@@ -1,0 +1,12 @@
+## Interface: 16001, 16002, 16003
+## Title: FamilyLine — HeadHunter Intel
+## Notes: Read-only in-memory HeadHunter outlaw, bounty, and family WANTED bridge for FamilyLine.
+## Author: Leonardo
+## Version: @project-version@
+## X-License: MIT
+## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
+## Dependencies: FamilyLine
+## OptionalDeps: HeadHunter
+
+HeadhunterAdapter.lua
+HeadhunterExtension.lua

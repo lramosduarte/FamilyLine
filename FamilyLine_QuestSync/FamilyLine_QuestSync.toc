@@ -1,0 +1,14 @@
+## Interface: 16001, 16002, 16003
+## Title: FamilyLine — Family Quest Sync
+## Notes: House quest comparison and QuestieDB prerequisite catch-up chain solver for FamilyLine.
+## Author: Leonardo
+## Version: @project-version@
+## X-License: MIT
+## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
+## Dependencies: FamilyLine
+## OptionalDeps: QuestieDB, Questie
+
+QuestieAdapter.lua
+ChainSolver.lua
+QuestSync.lua
+QuestSyncTab.lua

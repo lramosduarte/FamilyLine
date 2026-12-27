@@ -36,13 +36,14 @@ World of Warcraft: Forever gives every character a native **First Name + Surname
   - Correlates nearby hostiles and level gaps on PvP death and displays a compact 8-second **1-click Toast** (`Fair Fight` | `Gank / KoS` | `Ignore`).
 - **Continuous 3-Ring P2P Mesh Sync (No External Server Needed):**
   - Propagates signed House manifests, PvP events, social ratings, SOS alerts, and extension messages over permitted channels (`WHISPER`, `GUILD`, `PARTY`, `RAID`) using 210-byte Adler-32 chunked framing and automatic lockdown/throttle backoff.
-- **Built-in Auto-Detected Integrations (`OptionalDeps` — Zero Extra Addons Required):**
-  - **HeadHunter - Wanted: Dead or Alive:** Automatically reads `HeadHunter_DB` in-memory (strictly read-only, zero SavedVariables bloat) to roll up outlaw ranks (`Ganker` → `Dead or Alive`), `Bully`/`Pack` badges, active bounties, `[WANTED]` tooltip badges, Dossier intel, and a **`WANTED Only`** filter.
-  - **Questie / QuestieDB (Forever Contract v7):** Syncs active quests among verified members of your House and recursively traverses `preQuestSingle` (OR shortest branch) and `preQuestGroup` (AND) graphs to generate an ordered **Catch-Up Checklist** (with starter NPC and zone) so you can catch up to your family member's exact active quests.
-- **Interactive Visual Diagrams (`/fl` → Diagrams):**
-  - **Family Tree:** Automatically arranges verified relatives by generation (`Grandparent` → `Father`/`Mother` → `Founder`/`Spouse`/`Brother`/`Sister` → `Son`/`Daughter`), groups `Alt` characters onto their main's card (`+N Alt`), and connects kinship edges with native WoW `CreateLine()` graphics—click any card to open its Dossier.
-  - **Diplomacy & Feuds Map:** Centers your House as a Hub linked to **Allied** (cyan) and **Rival** (orange) Houses on the left and your top hostile **Enemy Families** (crimson, line thickness scaled by weekly kills + `[WANTED]` highlight) on the right.
-- **Modular Extension API (`FamilyLineAPI`):** Ships in **English (`enUS`)** by default with a clean plugin & language-pack API (`FamilyLine_Locale_*`).
+- **Modular Monorepo Extensions (`FamilyLineAPI` v2 — Bundled & Toggleable):**
+  - Ships as a lean **Core** (`FamilyLine`) plus bundled optional satellite addons that you can toggle live in-game (`/fl ext` or **Installed Modules** in Settings) or enable/disable in WoW's AddOns list:
+  - **`FamilyLine_HeadHunter` (HeadHunter - Wanted: Dead or Alive):** Strictly read-only in-memory rollup of `HeadHunter_DB` reports, outlaw ranks (`Ganker` → `Dead or Alive`), `Bully`/`Pack` badges, active bounties, `[WANTED]` tooltip badges, Dossier intel, and the **`WANTED Only`** filter.
+  - **`FamilyLine_QuestSync` (Questie / QuestieDB Contract v7):** Syncs active quests among verified members of your House and recursively traverses `preQuestSingle` (OR shortest branch) and `preQuestGroup` (AND) graphs to generate an ordered **Catch-Up Checklist** (with starter NPC and zone).
+  - **`FamilyLine_Diagrams` (Interactive Visual Diagrams — `/fl` → Diagrams):**
+    - **Family Tree:** Automatically arranges verified relatives by generation (`Grandparent` → `Father`/`Mother` → `Founder`/`Spouse`/`Brother`/`Sister` → `Son`/`Daughter`), groups `Alt` characters onto their main's card (`+N Alt`), and connects kinship edges with native WoW `CreateLine()` graphics—click any card to open its Dossier.
+    - **Diplomacy & Feuds Map:** Centers your House as a Hub linked to **Allied** (cyan) and **Rival** (orange) Houses on the left and your top hostile **Enemy Families** (crimson, line thickness scaled by weekly kills + `[WANTED]` highlight) on the right.
+  - **`FamilyLine_Locale_*`:** Ships in **English (`enUS`)** by default with optional satellite language packs (`FamilyLine_Locale_ptBR`) and a stable public **`FamilyLineAPI` v2** contract for future plugins.
 
 ---
 
@@ -108,8 +109,9 @@ Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations
 | `/fl logkill <First Last> [gank\|kos\|fair\|pack]` | Manually record an enemy PvP kill |
 | `/fl rate <HouseId> <pos\|neu\|neg> [tag]` | Rate a same-faction House (requires 72h encounter) |
 | `/fl sync [First Last]` | Trigger P2P sync and display network stats |
-| `/fl hh` | Refresh in-memory `HeadHunter` family index |
-| `/fl qsync` | Broadcast your active quests to online verified House members |
+| `/fl ext [list\|enable\|disable <id>]` | List or toggle installed FamilyLine extension modules live |
+| `/fl hh` | Refresh in-memory `HeadHunter` family index *(requires `FamilyLine_HeadHunter`)* |
+| `/fl qsync` | Broadcast your active quests to online verified House members *(requires `FamilyLine_QuestSync`)* |
 | `/fl help` | Show full slash command reference |
 
 ---
@@ -142,12 +144,16 @@ Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations
 
 ---
 
-## Built-in Optional Integrations
+## Bundled Optional Extensions
 
-| Addon | Integration Behavior |
+All first-party extensions ship automatically inside the standard CurseForge / WowUp / GitHub Release package as sibling addons and can be enabled/disabled individually in WoW's AddOns menu or live via `/fl ext`:
+
+| Addon | Integration / Feature Behavior |
 | :--- | :--- |
-| **[HeadHunter - Wanted: Dead or Alive](https://www.curseforge.com/wow/addons/headhunter-wanted-dead-or-alive)** | Strictly read-only in-memory rollup of `HeadHunter_DB` reports, outlaw ranks, `Bully`/`Pack` badges, and bounties by surname—powers `[WANTED]` tooltips, Dossier intel, and the `WANTED Only` filter with zero extra disk bloat. |
-| **[Questie](https://www.curseforge.com/wow/addons/questie) / [QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** | Uses `GetLibQuestieDB(7, "FamilyLine")` to solve recursive `preQuestSingle` / `preQuestGroup` prerequisite chains and show ordered Catch-Up Checklists (with starter NPC and zone) for your House members' active quests. |
+| **`FamilyLine_HeadHunter`** *(auto-detects [HeadHunter - Wanted: Dead or Alive](https://www.curseforge.com/wow/addons/headhunter-wanted-dead-or-alive))* | Strictly read-only in-memory rollup of `HeadHunter_DB` reports, outlaw ranks, `Bully`/`Pack` badges, and bounties by surname—powers `[WANTED]` tooltips, Dossier intel, and the `WANTED Only` filter with zero extra disk bloat. |
+| **`FamilyLine_QuestSync`** *(auto-detects [Questie](https://www.curseforge.com/wow/addons/questie) / [QuestieDB](https://www.curseforge.com/wow/addons/questiedb))* | Uses `GetLibQuestieDB(7, "FamilyLine_QuestSync")` to solve recursive `preQuestSingle` / `preQuestGroup` prerequisite chains and show ordered Catch-Up Checklists (with starter NPC and zone) for your House members' active quests. |
+| **`FamilyLine_Diagrams`** | Interactive **Family Tree** and **Diplomacy & Feuds** node-and-edge canvas using native WoW `CreateLine()` graphics. |
+| **`FamilyLine_Locale_ptBR`** | Brazilian Portuguese (`ptBR`) language pack with live switching (`/fl lang ptBR`) and 100% key parity. |
 
 ---
 
@@ -165,7 +171,7 @@ Additional language packs (`FamilyLine_Locale_<code>`) and third-party plugins i
 luajit Tests/run_tests.lua
 ```
 
-Runs 400+ offline unit and protocol simulation tests covering pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, HeadHunter in-memory rollups, QuestieDB prerequisite chain solving, visual diagram layouts, and strict `enUS`/`ptBR` localization parity.
+Runs 620+ offline unit and protocol simulation tests covering Core-only operation, pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, `FamilyLineAPI` v2 lifecycle & v1→v2 DB migration, isolated satellite extension suites (`FamilyLine_HeadHunter`, `FamilyLine_QuestSync`, `FamilyLine_Diagrams`), `.pkgmeta` packaging, and strict `enUS`/`ptBR` localization parity.
 
 See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the complete architecture and roadmap.
 

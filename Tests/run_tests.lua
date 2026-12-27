@@ -418,8 +418,36 @@ for _, fr in ipairs(createdFrames) do
     fr:Fire("ADDON_LOADED", "FamilyLine")
 end
 Assert(registeredPrefixes["FamLn1"] == true, "ADDON_LOADED registers FamLn1 prefix")
-Assert(FamilyLineDB ~= nil and FamilyLineDB.schemaVersion == 1, "FamilyLineDB initialized with schema v1")
-Assert(FamilyLineCharDB ~= nil and FamilyLineCharDB.schemaVersion == 1, "FamilyLineCharDB initialized with schema v1")
+Assert(FamilyLineDB ~= nil and FamilyLineDB.schemaVersion == 2, "FamilyLineDB initialized with schema v2")
+Assert(FamilyLineCharDB ~= nil and FamilyLineCharDB.schemaVersion == 2, "FamilyLineCharDB initialized with schema v2")
+
+-- Test v1 -> v2 idempotent DB migration for legacy SavedVariables
+do
+    local legDB = {
+        schemaVersion = 1,
+        settings = {
+            showHeadhunterTooltip = false,
+            shareHeadhunterToHouse = true,
+        },
+    }
+    local legCharDB = {
+        schemaVersion = 1,
+        questSync = { lastRev = 5, memberSnapshots = { test = { rev = 1 } } },
+        headhunter = { lastIngestedTs = 12345 },
+    }
+    ns.DB.Migrate(legDB, legCharDB)
+    AssertEq(legDB.schemaVersion, 2, "DB.Migrate upgrades AccountDB v1 -> v2")
+    AssertEq(legCharDB.schemaVersion, 2, "DB.Migrate upgrades CharDB v1 -> v2")
+    AssertEq(legDB.settings.extensionSettings.headhunter.showTooltip, false, "Migrates showHeadhunterTooltip to extensionSettings.headhunter.showTooltip")
+    AssertEq(legDB.settings.extensionSettings.headhunter.shareToHouse, true, "Migrates shareHeadhunterToHouse to extensionSettings.headhunter.shareToHouse")
+    AssertEq(legDB.settings.showHeadhunterTooltip, nil, "Clears legacy showHeadhunterTooltip key")
+    Assert(legCharDB.extensions.questsync ~= nil and legCharDB.extensions.questsync.lastRev == 5, "Migrates cdb.questSync into cdb.extensions.questsync")
+    AssertEq(legCharDB.questSync, nil, "Clears legacy cdb.questSync key")
+    Assert(legCharDB.extensions.headhunter ~= nil and legCharDB.extensions.headhunter.lastIngestedTs == 12345, "Migrates cdb.headhunter into cdb.extensions.headhunter")
+    -- Re-running Migrate must be strictly idempotent
+    ns.DB.Migrate(legDB, legCharDB)
+    AssertEq(legDB.settings.extensionSettings.headhunter.showTooltip, false, "Second Migrate call preserves migrated settings idempotently")
+end
 
 -- Seed events: 1 old (>35d) and 1 recent (<35d) + 1 stale encounter (>72h)
 local oldTs = mockClock - (40 * 86400)
@@ -465,9 +493,53 @@ AssertEq(frost.allTime.deathsToMyHouse, 0, "Non-house death not added to deathsT
 local wkReset = ns.DB.GetWeeklyResetTimestamp(mockClock)
 Assert(wkReset <= mockClock and (mockClock - wkReset) < ns.DB.WEEK_SECONDS, "Weekly reset timestamp is within [now-7d, now]")
 
--- Test E: ExtensionAPI contracts, UI slot ordering & deduplicated external ingestion
-Assert(FamilyLineAPI.RegisterExtension("sample_ext", { name = "Sample Ext", version = "1.0.0" }), "RegisterExtension succeeds")
+-- Test E: ExtensionAPI v2 contracts, lifecycle, storage isolation, fault isolation & UI slot ordering
+AssertEq(FamilyLineAPI.API_VERSION, 2, "FamilyLineAPI exports API_VERSION == 2")
+local sampleEnableHits, sampleDisableHits = 0, 0
+Assert(FamilyLineAPI.RegisterExtension("sample_ext", {
+    name = "Sample Ext",
+    version = "1.0.0",
+    category = "utility",
+    onEnable = function() sampleEnableHits = sampleEnableHits + 1 end,
+    onDisable = function() sampleDisableHits = sampleDisableHits + 1 end,
+}), "RegisterExtension succeeds")
 AssertEq(FamilyLineAPI.GetExtensions()["sample_ext"].version, "1.0.0", "GetExtensions exposes registered extension")
+
+-- Namespaced extension storage & settings
+local sampleAccDB = FamilyLineAPI.GetExtensionDB("sample_ext")
+local sampleCharDB = FamilyLineAPI.GetExtensionCharDB("sample_ext")
+sampleAccDB.flag = "yes"
+sampleCharDB.count = 3
+AssertEq(FamilyLineDB.extensions.sample_ext.flag, "yes", "GetExtensionDB isolates account storage under FamilyLineDB.extensions")
+AssertEq(FamilyLineCharDB.extensions.sample_ext.count, 3, "GetExtensionCharDB isolates char storage under FamilyLineCharDB.extensions")
+Assert(FamilyLineAPI.RegisterSettingsOption({ extId = "sample_ext", key = "optA", label = "Sample Option", default = true }), "RegisterSettingsOption succeeds")
+AssertEq(FamilyLineAPI.GetExtensionSetting("sample_ext", "optA"), true, "GetExtensionSetting returns registered default")
+Assert(FamilyLineAPI.SetExtensionSetting("sample_ext", "optA", false), "SetExtensionSetting persists override")
+AssertEq(FamilyLineAPI.GetExtensionSetting("sample_ext", "optA"), false, "GetExtensionSetting reads persisted override")
+
+-- Reserved slash command protection & custom slash command dispatch
+local okResSlash, errResSlash = FamilyLineAPI.RegisterSlashCommand("house", { extId = "sample_ext", handler = function() end })
+AssertEq(okResSlash, false, "RegisterSlashCommand rejects reserved Core command 'house'")
+AssertEq(errResSlash, "RESERVED_COMMAND", "Reserved slash collision returns RESERVED_COMMAND")
+local customSlashArg = nil
+Assert(FamilyLineAPI.RegisterSlashCommand("samplecmd", {
+    extId = "sample_ext",
+    usage = "/fl samplecmd <x>",
+    helpText = "Sample extension command",
+    handler = function(arg) customSlashArg = arg end,
+}), "RegisterSlashCommand registers custom subcommand")
+ns.Bootstrap.HandleSlashCommand("samplecmd hello")
+AssertEq(customSlashArg, "hello", "Bootstrap dispatches custom extension slash command")
+
+-- Fault-isolated EnemyLedgerContributor (throwing contributor must never break Core Reputation)
+Assert(FamilyLineAPI.RegisterEnemyLedgerContributor("broken_contrib_test", function()
+    error("simulated extension crash")
+end, 999), "Registers throwing contributor for fault-isolation test")
+local safeScore = ns.Reputation.RecalculateEnemyScore("Frost", mockClock)
+Assert(type(safeScore) == "number", "Core Reputation stays resilient when an EnemyLedgerContributor throws")
+-- Disable throwing contributor so subsequent tests stay quiet
+FamilyLineAPI.RegisterExtension("broken_contrib_test", { name = "Broken Test", version = "0.0.1" })
+FamilyLineAPI.SetExtensionEnabled("broken_contrib_test", false)
 
 local receivedExtMsg = nil
 Assert(FamilyLineAPI.RegisterSyncHandler("sample_ext", function(sender, msgType, payload)
@@ -476,16 +548,28 @@ end), "RegisterSyncHandler succeeds")
 Assert(ns.Ext.DispatchSyncMessage("sample_ext", "Wolwexx Bodock", "STATE", "ok"), "DispatchSyncMessage invokes handler")
 AssertEq(receivedExtMsg, "Wolwexx Bodock|STATE|ok", "Sync handler received payload")
 
-FamilyLineAPI.RegisterMainTab({ id = "tab_b", label = "B", order = 20 })
-FamilyLineAPI.RegisterMainTab({ id = "tab_a", label = "A", order = 10 })
+-- Toggle sample_ext via /fl ext disable|enable
+ns.Bootstrap.HandleSlashCommand("ext disable sample_ext")
+AssertEq(FamilyLineAPI.IsExtensionEnabled("sample_ext"), false, "/fl ext disable disables extension")
+AssertEq(ns.Ext.DispatchSyncMessage("sample_ext", "Wolwexx Bodock", "STATE", "blocked"), false, "Disabled extension drops EXT sync messages")
+AssertEq(ns.Ext.DispatchSlashCommand("samplecmd", "ignored"), false, "Disabled extension blocks slash command")
+ns.Bootstrap.HandleSlashCommand("ext enable sample_ext")
+AssertEq(FamilyLineAPI.IsExtensionEnabled("sample_ext"), true, "/fl ext enable re-enables extension")
+Assert(sampleEnableHits >= 1, "onEnable lifecycle hook executed")
+-- Cleanly disable sample_ext so Core-only checks stay clean
+FamilyLineAPI.SetExtensionEnabled("sample_ext", false)
+
+FamilyLineAPI.RegisterMainTab({ id = "tab_b", extId = "sample_ext", label = "B", order = 20 })
+FamilyLineAPI.RegisterMainTab({ id = "tab_a", extId = "sample_ext", label = "A", order = 10 })
+FamilyLineAPI.SetExtensionEnabled("sample_ext", true)
 local tabs = FamilyLineAPI.GetMainTabs()
 AssertEq(tabs[1].id, "tab_a", "Main tabs sorted by order (1st)")
 AssertEq(tabs[2].id, "tab_b", "Main tabs sorted by order (2nd)")
 
-FamilyLineAPI.RegisterDossierSection({ id = "sec_hh", title = "HeadHunter", order = 5, render = function() end })
+FamilyLineAPI.RegisterDossierSection({ id = "sec_sample", extId = "sample_ext", title = "Sample", order = 5, render = function() end })
 AssertEq(#FamilyLineAPI.GetDossierSections(), 1, "Dossier section registered")
 
-local okIng1, evId1 = FamilyLineAPI.IngestExternalPvPEvent("headhunter", {
+local okIng1, evId1 = FamilyLineAPI.IngestExternalPvPEvent("sample_ext", {
     ts = recentTs,
     kind = "PVP_KILL_BY_ENEMY",
     surname = "Frost",
@@ -493,7 +577,7 @@ local okIng1, evId1 = FamilyLineAPI.IngestExternalPvPEvent("headhunter", {
     victim = "Wolwexx Bodock",
 })
 Assert(okIng1 == true and evId1 ~= nil, "First external PvP ingestion succeeds")
-local okIng2, reason2 = FamilyLineAPI.IngestExternalPvPEvent("headhunter", {
+local okIng2, reason2 = FamilyLineAPI.IngestExternalPvPEvent("sample_ext", {
     ts = recentTs + 10, -- same 60s bucket
     kind = "PVP_KILL_BY_ENEMY",
     surname = "Frost",
@@ -875,8 +959,8 @@ local ok11, err11 = ns.Reputation.RecordPvPEvent({
 AssertEq(ok11, false, "11th interactive report in 5min is rate-limited")
 AssertEq(err11, "RATE_LIMITED", "Returns RATE_LIMITED")
 
--- External bulk ingestion (HeadHunter) bypasses interactive 10-per-5min cap
-local okBulk = FamilyLineAPI.IngestExternalPvPEvent("headhunter", {
+-- External bulk ingestion bypasses interactive 10-per-5min cap
+local okBulk = FamilyLineAPI.IngestExternalPvPEvent("sample_ext", {
     ts = tNow,
     kind = "PVP_KILL_BY_ENEMY",
     surname = "Spammer",
@@ -884,7 +968,7 @@ local okBulk = FamilyLineAPI.IngestExternalPvPEvent("headhunter", {
     victim = "Victim99 One",
     reporter = "Flooder One",
 })
-Assert(okBulk == true, "External HeadHunter ingestion bypasses interactive rate cap")
+Assert(okBulk == true, "External extension ingestion bypasses interactive rate cap")
 
 -- Test K: Same-Faction Social Trust, Proof-of-Encounter Gate & 1-per-Author Anti-Brigading
 local okOwn, errOwn = ns.Reputation.RateSameFaction(myHouse.houseId, { sentiment = 1 })
@@ -1230,219 +1314,58 @@ AssertEq(alliedOnly[1].houseId, otherHid, "ALLIED filter returns Other Bodock Cl
 end
 
 -- ============================================================
--- 9. Phase 6 Functional Tests (HeadHunter & QuestieDB QuestSync)
+-- 9. Phase 8E Modular Satellite Extension Suites (Core-Only Check + HeadHunter + QuestSync + Diagrams)
 -- ============================================================
+local function LoadAddonFromToc(folderName, tocFileName)
+    local tocPath = folderName .. "/" .. tocFileName
+    local files = ParseTocFiles(tocPath)
+    Assert(#files >= 1, tocPath .. " lists at least 1 Lua file")
+    local extNs = {}
+    for _, relFile in ipairs(files) do
+        local fullPath = folderName .. "/" .. relFile
+        local chunk, err = loadfile(fullPath)
+        Assert(chunk ~= nil, "Syntax OK: " .. fullPath .. (err and (" -> " .. err) or ""))
+        if chunk then
+            chunk(folderName, extNs)
+        end
+    end
+    return extNs, files
+end
+
 do
--- Test S: HeadHunter Read-Only Adapter, Surname Rollup, Dedup & WANTED Filtering
-_G.HeadHunter_DB = {
-    schemaVersion = 7,
-    homes = {
-        ["forever|6934"] = {
-            reports = {
-                ["rep_1"] = { t = tNow - 300, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Lowbie One", level = 42, faction = "Horde" }, assists = { "A1", "A2" }, mapID = 9 },
-                ["rep_2"] = { t = tNow - 240, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Lowbie Two", level = 44, faction = "Horde" }, mapID = 9 },
-                ["rep_3"] = { t = tNow - 180, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Ally Three", level = 58, faction = "Horde" }, mapID = 9 },
-                ["rep_4"] = { t = tNow - 120, killer = { key = "Grom Blade", level = 60 }, victim = { key = "Ally Four", level = 59, faction = "Horde" }, mapID = 9 },
-                ["rep_5"] = { t = tNow - 60,  killer = { key = "Grom Blade", level = 60 }, victim = { key = "Liana Bodock", level = 60, faction = "Horde" }, mapID = 9 },
-                ["rep_6"] = { t = tNow - 30,  killer = { key = "Grom Blade", level = 60 }, victim = { key = "Ally Six", level = 55, faction = "Horde" }, mapID = 9 },
-            },
-            posters = {
-                ["p_1"] = { id = "p_1", target = "Mira Blade", gold = 500000, ["until"] = tNow + 3600 },
-            },
-        },
-    },
-}
+-- First verify Core-only multi-sort & pagination work with ZERO extensions loaded
+-- (Disable sample_ext so only true Core tabs exist)
+FamilyLineAPI.SetExtensionEnabled("sample_ext", false)
+AssertEq(#FamilyLineAPI.GetMainTabs(), 0, "Core-only mode has zero extension tabs before loading satellite addons")
 
-Assert(ns.HeadhunterAdapter.IsAvailable(), "HeadhunterAdapter auto-detects HeadHunter_DB")
-local okHH1, repCount1, famCount1 = ns.HeadhunterIngestor.RunScan(tNow)
-Assert(okHH1 == true, "HeadhunterIngestor.RunScan succeeds")
-AssertEq(repCount1, 6, "Indexes all 6 HeadHunter reports for Blade family in-memory")
-AssertEq(famCount1, 1, "Rolls reports into 1 Blade family summary")
-
--- Re-running RunScan is idempotent and does NOT bloat FamilyLineDB.events!
-local okHH2, repCount2 = ns.HeadhunterIngestor.RunScan(tNow)
-Assert(okHH2 == true and repCount2 == 6, "Second HeadHunter scan is idempotent")
-local clonedHH = 0
-for _, ev in pairs(FamilyLineDB.events) do
-    if ev.source == "headhunter" then clonedHH = clonedHH + 1 end
-end
-AssertEq(clonedHH, 0, "HeadHunter reports are NOT duplicated into SavedVariables FamilyLineDB.events")
-
-local gromIntel = ns.HeadhunterAdapter.GetPlayerIntel("Grom Blade")
-Assert(gromIntel ~= nil and gromIntel.isWanted == true, "Grom Blade flagged WANTED (>=5 kills)")
-AssertEq(gromIntel.rank, "ganker", "Grom Blade has HeadHunter 'ganker' rank (6 kills)")
-Assert(gromIntel.bullyKills >= 2, "Detects HeadHunter Bully kills (Lv60 vs Lv42/44)")
-Assert(gromIntel.packKills >= 1, "Detects HeadHunter Pack kills (2+ assists)")
-
-local bladeSum = ns.HeadhunterAdapter.GetFamilyWantedSummary("Blade")
-Assert(bladeSum ~= nil and bladeSum.isWanted == true, "Blade family rolled up as WANTED")
-AssertEq(bladeSum.wantedCount, 2, "Counts both Grom Blade (outlaw) and Mira Blade (bounty poster)")
-AssertEq(bladeSum.activeBounties, 1, "Tracks active bounty poster on Mira Blade")
-
-local bladeLedger = ns.Reputation.GetEnemyLedger("Blade", tNow)
-Assert(bladeLedger ~= nil and bladeLedger.weekly.killsAgainstFaction == 6, "HeadHunter reports populate Blade weekly ledger")
-AssertEq(bladeLedger.weekly.killsAgainstMyHouse, 1, "HeadHunter report killing Liana Bodock increments killsAgainstMyHouse")
-
-local gromTip = ns.Tooltip.BuildLines({ fullName = "Grom Blade", firstName = "Grom", surname = "Blade", isEnemy = true })
-Assert(#gromTip >= 1 and gromTip[1].left:find("%[WANTED%]") ~= nil, "Tooltip automatically displays [WANTED] from HeadHunter integration")
-
-local wantedList = ns.LedgerFrame.QueryEnemyFamilies("weekly", "", true, "wanted")
-local foundBladeWanted = false
-for i = 1, #wantedList do
-    if wantedList[i].surname == "Blade" then foundBladeWanted = true end
-end
-Assert(foundBladeWanted, "LedgerFrame wantedOnly filter returns HeadHunter WANTED Blade family")
-
--- Multi-sort & Pagination tests
-local byName = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", false, "name")
-Assert(#byName >= 3 and byName[1].surname:lower() <= byName[2].surname:lower(), "Sort 'name' orders enemy families A-Z")
-local byRecent = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", false, "recent")
+local byName = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", nil, "name")
+Assert(#byName >= 2 and byName[1].surname:lower() <= byName[2].surname:lower(), "Sort 'name' orders enemy families A-Z in Core-only mode")
+local byRecent = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", nil, "recent")
 Assert(#byRecent >= 2 and byRecent[1].lastEventTs >= byRecent[2].lastEventTs, "Sort 'recent' orders enemy families by newest activity")
-local byScore = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", false, "score")
+local byScore = ns.LedgerFrame.QueryEnemyFamilies("allTime", "", nil, "score")
 Assert(#byScore >= 2 and byScore[1].score >= byScore[2].score, "Sort 'score' orders enemy families by highest aggression score")
-local pg1 = ns.LedgerFrame.PaginateList(byName, 1, 2)
-local pg2 = ns.LedgerFrame.PaginateList(byName, 2, 2)
-AssertEq(#pg1.items, 2, "PaginateList page 1 returns exact pageSize items")
+local pg1 = ns.LedgerFrame.PaginateList(byName, 1, 1)
+local pg2 = ns.LedgerFrame.PaginateList(byName, 2, 1)
+AssertEq(#pg1.items, 1, "PaginateList page 1 returns exact pageSize items")
 Assert(pg1.totalPages >= 2 and pg2.page == 2 and pg2.items[1].surname ~= pg1.items[1].surname, "PaginateList page 2 advances cleanly")
 
--- Verify HeadHunter_DB was strictly read-only (no keys added by FamilyLine)
-AssertEq(_G.HeadHunter_DB.schemaVersion, 7, "HeadHunter_DB untouched (read-only guarantee)")
-
--- Test T: QuestieDB Contract v7 Adapter + ChainSolver (OR/AND/Cycle/Level/Shared-Prereq Dedup)
-local mockQuestDBData = {
-    -- Linear chain: 101 -> 102 -> 103 & 104 (shared prereq 102!)
-    [101] = { name = "Intro Step", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
-    [102] = { name = "Middle Step", requiredLevel = 12, zoneOrSort = 9, startedBy = { { 197 } }, preQuestSingle = { 101 } },
-    [103] = { name = "Friend Active A", requiredLevel = 14, zoneOrSort = 9, startedBy = { { 198 } }, preQuestSingle = { 102 } },
-    [104] = { name = "Friend Active B", requiredLevel = 14, zoneOrSort = 9, startedBy = { { 198 } }, preQuestSingle = { 102 } },
-    -- OR branch (preQuestSingle): 200 unlocked by EITHER 201 (1 step) OR 202->203 (2 steps)
-    [201] = { name = "Short Branch", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
-    [202] = { name = "Long Branch 1", requiredLevel = 10, zoneOrSort = 9 },
-    [203] = { name = "Long Branch 2", requiredLevel = 10, zoneOrSort = 9, preQuestSingle = { 202 } },
-    [200] = { name = "OR Target", requiredLevel = 15, zoneOrSort = 9, preQuestSingle = { 203, 201 } },
-    -- AND branch (preQuestGroup with negative marker): 300 requires 301 AND 302 (ignore -999)
-    [301] = { name = "Group Req 1", requiredLevel = 10 },
-    [302] = { name = "Group Req 2", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
-    [300] = { name = "AND Target", requiredLevel = 15, preQuestGroup = { 301, 302, -999 } },
-    -- Cycle guard: 401 <-> 402
-    [401] = { name = "Cycle A", preQuestSingle = { 402 } },
-    [402] = { name = "Cycle B", preQuestSingle = { 401 } },
-    -- Level gate: 500 requires Lv 60
-    [500] = { name = "High Level Quest", requiredLevel = 60 },
-    -- Already synced quest: 600
-    [600] = { name = "Synced Quest", requiredLevel = 10 },
-    -- Already completed quest: 700
-    [700] = { name = "Already Done Quest", requiredLevel = 10 },
-    -- Ready immediately: 800
-    [800] = { name = "Ready Immediately", requiredLevel = 10, zoneOrSort = 9, startedBy = { { 197 } } },
-}
-local mockNpcNames = { [197] = "Marshal McBride", [198] = "Deputy Willem" }
-
-local mockQuestieLib = {
-    Quest = {
-        Exists = function(id) return mockQuestDBData[id] ~= nil end,
-        GetAll = function(id, keys)
-            local q = mockQuestDBData[id]
-            if not q then return nil end
-            local packed = { n = #keys }
-            for i = 1, #keys do packed[i] = q[keys[i]] end
-            return packed
-        end,
-    },
-    Npc = {
-        name = function(id) return mockNpcNames[id] end,
-    },
-}
-ns.QuestieAdapter.ResetForTests(mockQuestieLib)
-Assert(ns.QuestieAdapter.IsAvailable(), "QuestieAdapter loads contract v7 library")
-
-local m103 = ns.QuestieAdapter.GetQuestMeta(103)
-AssertEq(m103.name, "Friend Active A", "QuestieAdapter reads quest name")
-AssertEq(m103.starterNpcName, "Deputy Willem", "QuestieAdapter resolves starter NPC name")
-AssertEq(m103.zoneName, "Northshire Valley", "QuestieAdapter resolves zone name via C_Map.GetAreaInfo")
-
-local completedSet = { [101] = true, [301] = true, [700] = true }
-local localQuestState = {
-    level = 50,
-    raceMask = 0,
-    classMask = 0,
-    active = { [600] = { questId = 600, done = 2, total = 10, complete = false } },
-    isCompleted = function(id) return completedSet[id] == true end,
-}
-local friendSnap = {
-    fullName = "Liana Bodock",
-    level = 50,
-    active = {
-        [103] = { questId = 103, done = 0, total = 5 },
-        [104] = { questId = 104, done = 0, total = 5 },
-        [200] = { questId = 200, done = 0, total = 1 },
-        [300] = { questId = 300, done = 0, total = 1 },
-        [401] = { questId = 401, done = 0, total = 1 },
-        [500] = { questId = 500, done = 0, total = 1 },
-        [600] = { questId = 600, done = 6, total = 10 },
-        [700] = { questId = 700, done = 1, total = 1 },
-        [800] = { questId = 800, done = 0, total = 1 },
-    },
+local extTestCtx = {
+    Assert = Assert,
+    AssertEq = AssertEq,
+    ParseTocFiles = ParseTocFiles,
+    LoadAddonFromToc = LoadAddonFromToc,
+    coreNs = ns,
+    myHouse = myHouse,
+    tNow = tNow,
+    FlushTimers = FlushTimers,
 }
 
-local plan = ns.ChainSolver.SolveForFriend(friendSnap, localQuestState, ns.QuestieAdapter)
-AssertEq(plan.hasQuestieDB, true, "ChainSolver detects QuestieDB active")
-AssertEq(#plan.synced, 1, "Classifies 1 SYNCED quest (600)")
-AssertEq(plan.synced[1].friendProgress, "6/10", "Synced quest includes friend objective progress")
-AssertEq(plan.synced[1].myProgress, "2/10", "Synced quest includes local objective progress")
-AssertEq(#plan.completed, 1, "Classifies 1 ALREADY_COMPLETED quest (700)")
-AssertEq(#plan.ready, 1, "Classifies 1 READY_TO_PICKUP quest (800)")
-AssertEq(plan.ready[1].starterNpcName, "Marshal McBride", "Ready quest includes starter NPC")
-AssertEq(#plan.ineligible, 1, "Classifies 1 INELIGIBLE quest (500 requires Lv 60)")
-AssertEq(plan.ineligible[1].reason, "NEEDS_LEVEL:60", "Ineligible quest reports exact level requirement")
-AssertEq(#plan.needsPrereqs, 5, "Classifies 5 quests needing prereqs (103, 104, 200, 300, 401 cycle-safe)")
+-- Run isolated satellite extension test suites (each loads via its own .toc + FamilyLineAPI v2 ONLY)
+local hhTest = assert(loadfile("Tests/test_ext_headhunter.lua"))()
+hhTest(extTestCtx)
 
--- Verify OR branch picked shortest path (201 -> 200, length 2, NOT 202 -> 203 -> 200!)
-local orEntry = nil
-for i = 1, #plan.needsPrereqs do
-    if plan.needsPrereqs[i].questId == 200 then orEntry = plan.needsPrereqs[i] end
-end
-Assert(orEntry ~= nil and #orEntry.steps == 2 and orEntry.steps[1].questId == 201, "preQuestSingle picks shortest eligible branch (201 -> 200)")
-AssertEq(orEntry.alternativeBranches, 1, "Reports 1 alternative branch on preQuestSingle")
-
--- Verify AND branch skipped completed 301 & negative -999, requiring only 302 -> 300
-local andEntry = nil
-for i = 1, #plan.needsPrereqs do
-    if plan.needsPrereqs[i].questId == 300 then andEntry = plan.needsPrereqs[i] end
-end
-Assert(andEntry ~= nil and #andEntry.steps == 2 and andEntry.steps[1].questId == 302, "preQuestGroup expands only missing positive prereqs (302 -> 300)")
-
--- Verify shared prerequisite 102 is deduplicated in combinedSteps (appears ONCE before 103 and 104!)
-local count102 = 0
-local idx102, idx103, idx104 = nil, nil, nil
-for i = 1, #plan.combinedSteps do
-    local qid = plan.combinedSteps[i].questId
-    if qid == 102 then count102 = count102 + 1; idx102 = i end
-    if qid == 103 then idx103 = i end
-    if qid == 104 then idx104 = i end
-end
-AssertEq(count102, 1, "Shared prerequisite 102 deduplicated in combinedSteps")
-Assert(idx102 < idx103 and idx102 < idx104, "Topological order puts prereq 102 before both 103 and 104")
-
--- Test U: QuestSync House-Scoped Transport & Graceful Degradation without QuestieDB
-local qPayload = ns.QuestSync.SerializeSnapshot({
-    rev = 2,
-    level = 50,
-    raceMask = 0,
-    classMask = 0,
-    active = { [103] = { done = 1, total = 5, complete = false } },
-})
-AssertEq(ns.QuestSync.OnHouseMessage("Elena Storm", "STATE", qPayload, { ts = tNow }), false, "QuestSync rejects non-House member snapshot")
-AssertEq(ns.QuestSync.OnHouseMessage("Liana Bodock", "STATE", qPayload, { ts = tNow }), true, "QuestSync accepts verified House member snapshot")
-Assert(#ns.QuestSync.GetMemberSnapshots() >= 1, "Stored verified House member quest snapshot")
-
--- Graceful degradation without QuestieDB
-ns.QuestieAdapter.ResetForTests(nil)
-local basicPlan = ns.ChainSolver.SolveForFriend(friendSnap, localQuestState, ns.QuestieAdapter)
-AssertEq(basicPlan.hasQuestieDB, false, "Gracefully detects QuestieDB absent")
-AssertEq(#basicPlan.synced, 1, "Basic mode still identifies synced quests")
-AssertEq(#basicPlan.completed, 1, "Basic mode still identifies completed quests")
-Assert(#basicPlan.ready >= 1, "Basic mode still lists missing quests without crashing")
+local qsTest = assert(loadfile("Tests/test_ext_questsync.lua"))()
+qsTest(extTestCtx)
 end
 
 -- ============================================================
@@ -1507,31 +1430,13 @@ Assert(#pend >= 1 and pend[#pend].fullName == "Bram Bodock", "Incoming valid JOI
 end
 
 -- ============================================================
--- 11. Phase 7 Functional Tests (Visual Family Tree & Diplomacy Graph Layouts)
+-- 11. Phase 7 / 8B Satellite Tests (FamilyLine_Diagrams)
 -- ============================================================
 do
 -- Add a Father and an Alt linked to Wolwexx Bodock to exercise multi-generation + Alt grouping
 Assert(ns.House.VerifyMember("Alden Bodock", { relation = "Father", relatedTo = "Wolwexx Bodock" }), "Adds Father for Family Tree test")
 Assert(ns.House.VerifyMember("Wolalt Bodock", { relation = "Alt", relatedTo = "Wolwexx Bodock" }), "Adds Alt linked to Wolwexx Bodock")
 
-local treeLayout = ns.DiagramsTab.BuildFamilyTreeLayout(myHouse, 620, 340)
-AssertEq(treeLayout.emptyReason, nil, "Family Tree layout succeeds for populated House")
-Assert(#treeLayout.nodes >= 4, "Family Tree places primary verified members as nodes")
-Assert(#treeLayout.edges >= 3, "Family Tree builds kinship edges")
-
-local byId = {}
-for _, n in ipairs(treeLayout.nodes) do
-    byId[n.id] = n
-    Assert(n.x > 0 and n.x < 620 and n.y > 0 and n.y < 340, "Tree node '" .. n.id .. "' positioned inside canvas bounds")
-end
-AssertEq(byId["wolaltbodock"], nil, "Alt character is grouped onto main card rather than spawning a duplicate node")
-Assert(byId["wolwexxbodock"] ~= nil and byId["wolwexxbodock"].altCount == 1, "Main card aggregates altCount == 1")
-Assert(byId["wolwexxbodock"].subtitle:find("%+1 Alt") ~= nil, "Main card subtitle displays +1 Alt badge")
-Assert(byId["aldenbodock"] ~= nil and byId["marcusbodock"] ~= nil, "Father and Son nodes exist in tree")
-Assert(byId["aldenbodock"].y < byId["wolwexxbodock"].y, "Father generation placed above Founder generation")
-Assert(byId["wolwexxbodock"].y < byId["marcusbodock"].y, "Founder generation placed above Son generation")
-
--- Diplomacy & Feud Map Layout (Hub center, Allied/Rival left, Enemy right)
 local stormHouseId = nil
 for hid, h in pairs(FamilyLineDB.houses) do
     if h.surname == "Storm" then stormHouseId = hid end
@@ -1539,26 +1444,17 @@ end
 Assert(stormHouseId ~= nil, "Found synced House Storm for RIVAL diplomacy graph test")
 Assert(ns.House.SetDiplomacy(stormHouseId, ns.House.DIPLOMACY.RIVAL), "Marks House Storm as RIVAL")
 
-local dipLayout = ns.DiagramsTab.BuildDiplomacyGraphLayout(myHouse, 620, 340)
-local hubNode, alliedNode, rivalNode, enemyNode = nil, nil, nil, nil
-for _, n in ipairs(dipLayout.nodes) do
-    if n.kind == "HUB" then hubNode = n
-    elseif n.kind == "ALLIED" then alliedNode = n
-    elseif n.kind == "RIVAL" then rivalNode = n
-    elseif n.kind == "ENEMY" and not enemyNode then enemyNode = n end
-end
-Assert(hubNode ~= nil and hubNode.x == 310 and hubNode.y == 170, "Diplomacy graph centers player House as HUB")
-Assert(alliedNode ~= nil and alliedNode.x < hubNode.x, "ALLIED House placed on left side of Diplomacy map")
-Assert(rivalNode ~= nil and rivalNode.x < hubNode.x, "RIVAL House placed on left side of Diplomacy map")
-Assert(enemyNode ~= nil and enemyNode.x > hubNode.x, "Enemy family placed on right side of Diplomacy map")
-Assert(#dipLayout.edges >= 3, "Diplomacy graph connects Hub to Allied, Rival and Enemy nodes")
-local foundScaledEnemyEdge = false
-for _, e in ipairs(dipLayout.edges) do
-    if e.label == "ENEMY" and e.thickness >= 1.5 and e.thickness <= 4.5 then
-        foundScaledEnemyEdge = true
-    end
-end
-Assert(foundScaledEnemyEdge, "Enemy feud edge thickness scales cleanly within [1.5, 4.5]")
+local diagTest = assert(loadfile("Tests/test_ext_diagrams.lua"))()
+diagTest({
+    Assert = Assert,
+    AssertEq = AssertEq,
+    ParseTocFiles = ParseTocFiles,
+    LoadAddonFromToc = LoadAddonFromToc,
+    coreNs = ns,
+    myHouse = myHouse,
+    tNow = tNow,
+    FlushTimers = FlushTimers,
+})
 end
 
 -- ============================================================
@@ -1751,6 +1647,26 @@ _G.Settings = nil
 
 -- Cleanup test member & restore mocks
 ns.House.RemoveMember("Talia Bodock")
+
+-- ============================================================
+-- 15. Phase 8E Monorepo Packaging (.pkgmeta) & Live Tab Toggle Checks
+-- ============================================================
+local pkgFile = assert(io.open(".pkgmeta", "r"))
+local pkgText = pkgFile:read("*a")
+pkgFile:close()
+Assert(pkgText:find("FamilyLine/FamilyLine_Diagrams:%s*FamilyLine_Diagrams") ~= nil, ".pkgmeta maps FamilyLine_Diagrams")
+Assert(pkgText:find("FamilyLine/FamilyLine_HeadHunter:%s*FamilyLine_HeadHunter") ~= nil, ".pkgmeta maps FamilyLine_HeadHunter")
+Assert(pkgText:find("FamilyLine/FamilyLine_QuestSync:%s*FamilyLine_QuestSync") ~= nil, ".pkgmeta maps FamilyLine_QuestSync")
+Assert(pkgText:find("FamilyLine/FamilyLine_Locale_ptBR:%s*FamilyLine_Locale_ptBR") ~= nil, ".pkgmeta maps FamilyLine_Locale_ptBR")
+
+-- Verify live LedgerFrame tab visibility toggles dynamically when disabling/enabling extensions
+Assert(ledgerF.tabButtons.diagrams ~= nil and ledgerF.tabButtons.diagrams._shown == true, "Diagrams dynamic tab button visible when enabled")
+Assert(ledgerF.tabButtons.questsync ~= nil and ledgerF.tabButtons.questsync._shown == true, "Quest Sync dynamic tab button visible when enabled")
+FamilyLineAPI.SetExtensionEnabled("diagrams", false)
+AssertEq(ledgerF.tabButtons.diagrams._shown, false, "Disabling diagrams hides its LedgerFrame tab live")
+FamilyLineAPI.SetExtensionEnabled("diagrams", true)
+AssertEq(ledgerF.tabButtons.diagrams._shown, true, "Re-enabling diagrams restores its LedgerFrame tab live")
+
 _G.CreateFrame = origCreateFrame
 _G.UIParent = origUIParent
 end

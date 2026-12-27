@@ -7,6 +7,9 @@ manual-changelog:
   markup-type: markdown
 
 move-folders:
+  FamilyLine/FamilyLine_Diagrams: FamilyLine_Diagrams
+  FamilyLine/FamilyLine_HeadHunter: FamilyLine_HeadHunter
+  FamilyLine/FamilyLine_QuestSync: FamilyLine_QuestSync
   FamilyLine/FamilyLine_Locale_ptBR: FamilyLine_Locale_ptBR
 
 ignore:

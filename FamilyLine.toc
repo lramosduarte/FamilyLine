@@ -5,7 +5,6 @@
 ## Version: @project-version@
 ## X-License: MIT
 ## X-Curse-Project-ID: 1904180
-## OptionalDeps: QuestieDB, Questie, HeadHunter
 ## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
 ## AddonCompartmentFunc: FamilyLine_OnAddonCompartmentClick
 ## SavedVariables: FamilyLineDB
@@ -26,19 +25,11 @@ Core\Tracker.lua
 Core\Sync.lua
 Core\ExtensionAPI.lua
 
-Integrations\HeadhunterAdapter.lua
-Integrations\HeadhunterIngestor.lua
-Integrations\QuestieAdapter.lua
-Integrations\ChainSolver.lua
-Integrations\QuestSync.lua
-
 UI\Toast.lua
 UI\InvitePopup.lua
 UI\Tooltip.lua
 UI\ContextMenu.lua
 UI\DossierFrame.lua
-UI\QuestSyncTab.lua
-UI\DiagramsTab.lua
 UI\LedgerFrame.lua
 
 Bootstrap.lua

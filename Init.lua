@@ -4,7 +4,7 @@ ns.name = ADDON_NAME or "FamilyLine"
 ns.title = "FamilyLine"
 ns.ADDON_PREFIX = "FamLn1"
 ns.PROTOCOL_VERSION = 1
-ns.SCHEMA_VERSION = 1
+ns.SCHEMA_VERSION = 2
 ns.debugMode = false
 
 local function ResolveVersion()

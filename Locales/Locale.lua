@@ -49,6 +49,53 @@ function Locale.RegisterLocale(code, displayName, strings)
     return true
 end
 
+-- Allows extensions to supply default enUS strings and allows locale packs to override them cleanly.
+function Locale.RegisterExtensionStrings(extId, code, strings)
+    if type(extId) ~= "string" or extId == "" then return false end
+    if type(code) ~= "string" or code == "" or type(strings) ~= "table" then
+        return false
+    end
+    local existing = registered[code]
+    if not existing then
+        existing = {
+            code = code,
+            name = code,
+            strings = {},
+        }
+        registered[code] = existing
+    end
+    for k, v in pairs(strings) do
+        if code == "enUS" then
+            -- Never overwrite an existing core enUS string unless unset
+            if existing.strings[k] == nil then
+                existing.strings[k] = v
+            end
+        else
+            existing.strings[k] = v
+        end
+    end
+    if Locale.GetActiveLocale() == code then
+        ns.FireCallback("LOCALE_CHANGED", Locale.GetActiveLocale(), activeOverride)
+    end
+    return true
+end
+
+function Locale.GetString(key, fallback)
+    local active = Locale.GetActiveLocale()
+    local entry = registered[active]
+    if entry and entry.strings[key] ~= nil then
+        return entry.strings[key]
+    end
+    local en = registered["enUS"]
+    if en and en.strings[key] ~= nil then
+        return en.strings[key]
+    end
+    if fallback ~= nil then
+        return fallback
+    end
+    return tostring(key)
+end
+
 function Locale.GetRegisteredLocales()
     local list = {}
     for _, entry in pairs(registered) do
@@ -100,16 +147,7 @@ end
 -- Fallback metatable: activeLocale -> enUS -> key
 ns.L = setmetatable({}, {
     __index = function(_, key)
-        local active = Locale.GetActiveLocale()
-        local entry = registered[active]
-        if entry and entry.strings[key] ~= nil then
-            return entry.strings[key]
-        end
-        local en = registered["enUS"]
-        if en and en.strings[key] ~= nil then
-            return en.strings[key]
-        end
-        return tostring(key)
+        return Locale.GetString(key)
     end,
 })
 

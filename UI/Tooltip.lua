@@ -23,13 +23,18 @@ function Tooltip.BuildLines(ident)
         local tier = (ledger and ledger.tier) or ns.Reputation.GetEnemyTier(ns.Reputation.ENEMY_DEFAULT_SCORE)
         local wantedBadge = ""
 
-        -- Query read-only external intel providers (e.g. HeadHunter WANTED flag in Phase 6)
-        if settings.showHeadhunterTooltip ~= false and ns.Ext and ns.Ext.GetExternalIntelProviders then
+        -- Query read-only external intel providers (enabled extensions only; each honors its own settings)
+        if ns.Ext and ns.Ext.GetExternalIntelProviders then
             for _, providerFn in pairs(ns.Ext.GetExternalIntelProviders()) do
                 local ok, intel = pcall(providerFn, ident)
-                if ok and type(intel) == "table" and intel.isWanted then
-                    wantedBadge = " " .. ColorText("ffff3333", "[WANTED]")
-                    break
+                if ok and type(intel) == "table" then
+                    if type(intel.tooltipBadge) == "string" and intel.tooltipBadge ~= "" then
+                        wantedBadge = " " .. intel.tooltipBadge
+                        break
+                    elseif intel.isWanted and intel.showInTooltip ~= false then
+                        wantedBadge = " " .. ColorText("ffff3333", "[WANTED]")
+                        break
+                    end
                 end
             end
         end

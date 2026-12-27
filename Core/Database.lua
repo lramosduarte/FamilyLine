@@ -18,10 +18,10 @@ local DEFAULT_SETTINGS = {
     language = "AUTO",
     debug = nil, -- Defaults to ns.isDevBuild (true locally, false in packaged releases)
     showUnverifiedTooltip = true,
-    showHeadhunterTooltip = true,
-    shareHeadhunterToHouse = false,
     hideUnverifiedInChannel = false,
     monthlyMode = "ROLLING_30D",
+    disabledExtensions = {},
+    extensionSettings = {},
 }
 
 local function ApplyDefaults(target, defaults)
@@ -42,7 +42,7 @@ function DB.Init()
 
     FamilyLineDB = FamilyLineDB or {}
     local db = FamilyLineDB
-    db.schemaVersion = db.schemaVersion or ns.SCHEMA_VERSION
+    db.schemaVersion = db.schemaVersion or 1
     db.settings = db.settings or {}
     ApplyDefaults(db.settings, DEFAULT_SETTINGS)
     if db.settings.debug == nil then
@@ -55,6 +55,7 @@ function DB.Init()
     db.sameFactionRep = db.sameFactionRep or {}
     db.events = db.events or {}
     db.peers = db.peers or {}
+    db.extensions = db.extensions or {}
     db.debugLog = db.debugLog or {}
     db.meta = db.meta or {}
     db.meta.createdAt = db.meta.createdAt or now
@@ -63,10 +64,9 @@ function DB.Init()
 
     FamilyLineCharDB = FamilyLineCharDB or {}
     local cdb = FamilyLineCharDB
-    cdb.schemaVersion = cdb.schemaVersion or ns.SCHEMA_VERSION
+    cdb.schemaVersion = cdb.schemaVersion or 1
     cdb.encounters = cdb.encounters or {}
-    cdb.questSync = cdb.questSync or { lastRev = 0, memberSnapshots = {} }
-    cdb.headhunter = cdb.headhunter or { lastIngestedTs = 0 }
+    cdb.extensions = cdb.extensions or {}
 
     DB.Migrate(db, cdb)
     DB._initialized = true
@@ -84,7 +84,42 @@ function DB.Init()
 end
 
 function DB.Migrate(db, cdb)
-    -- Future schema migrations live here; v1 is initial release.
+    -- v1 -> v2: Move legacy in-core extension settings and per-char tables into namespaced extension containers.
+    -- Must remain strictly idempotent.
+    db.settings = db.settings or {}
+    db.settings.disabledExtensions = db.settings.disabledExtensions or {}
+    db.settings.extensionSettings = db.settings.extensionSettings or {}
+    db.extensions = db.extensions or {}
+    cdb.extensions = cdb.extensions or {}
+
+    if (db.schemaVersion or 1) < 2 then
+        if db.settings.showHeadhunterTooltip ~= nil or db.settings.shareHeadhunterToHouse ~= nil then
+            db.settings.extensionSettings.headhunter = db.settings.extensionSettings.headhunter or {}
+            local hhSet = db.settings.extensionSettings.headhunter
+            if hhSet.showTooltip == nil and db.settings.showHeadhunterTooltip ~= nil then
+                hhSet.showTooltip = db.settings.showHeadhunterTooltip and true or false
+            end
+            if hhSet.shareToHouse == nil and db.settings.shareHeadhunterToHouse ~= nil then
+                hhSet.shareToHouse = db.settings.shareHeadhunterToHouse and true or false
+            end
+            db.settings.showHeadhunterTooltip = nil
+            db.settings.shareHeadhunterToHouse = nil
+        end
+        db.schemaVersion = 2
+    end
+
+    if (cdb.schemaVersion or 1) < 2 then
+        if type(cdb.questSync) == "table" and cdb.extensions.questsync == nil then
+            cdb.extensions.questsync = cdb.questSync
+            cdb.questSync = nil
+        end
+        if type(cdb.headhunter) == "table" and cdb.extensions.headhunter == nil then
+            cdb.extensions.headhunter = cdb.headhunter
+            cdb.headhunter = nil
+        end
+        cdb.schemaVersion = 2
+    end
+
     if (db.schemaVersion or 0) < ns.SCHEMA_VERSION then
         db.schemaVersion = ns.SCHEMA_VERSION
     end
@@ -109,6 +144,22 @@ end
 
 function DB.GetSettings()
     return DB.GetAccountDB().settings
+end
+
+function DB.GetExtensionDB(extId)
+    if type(extId) ~= "string" or extId == "" then return nil end
+    local db = DB.GetAccountDB()
+    db.extensions = db.extensions or {}
+    db.extensions[extId] = db.extensions[extId] or {}
+    return db.extensions[extId]
+end
+
+function DB.GetExtensionCharDB(extId)
+    if type(extId) ~= "string" or extId == "" then return nil end
+    local cdb = DB.GetCharDB()
+    cdb.extensions = cdb.extensions or {}
+    cdb.extensions[extId] = cdb.extensions[extId] or {}
+    return cdb.extensions[extId]
 end
 
 function DB.EnsureEnemyFamily(surnameDisplay)

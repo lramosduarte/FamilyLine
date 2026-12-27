@@ -1,0 +1,11 @@
+## Interface: 16001, 16002, 16003
+## Title: FamilyLine — Visual Diagrams
+## Notes: Interactive Family Tree and Diplomacy & Feud Map visual diagrams for FamilyLine.
+## Author: Leonardo
+## Version: @project-version@
+## X-License: MIT
+## IconTexture: Interface\AddOns\FamilyLine\Media\Icon
+## Dependencies: FamilyLine
+
+LayoutEngine.lua
+DiagramsTab.lua

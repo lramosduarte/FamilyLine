@@ -1,7 +1,9 @@
-local _, ns = ...
+if not FamilyLineAPI or (FamilyLineAPI.API_VERSION or 1) < 2 then return end
+
+local _, extNs = ...
 
 local HHAdapter = {}
-ns.HeadhunterAdapter = HHAdapter
+extNs.HeadhunterAdapter = HHAdapter
 
 -- HeadHunter outlaw rank thresholds (verified from HeadHunter/Rules/Engine.lua)
 HHAdapter.RANK_TIERS = {
@@ -13,6 +15,8 @@ HHAdapter.RANK_TIERS = {
 }
 
 local BULLY_WINDOW_SECONDS = 10 * 86400
+local DEFAULT_RETENTION_SECONDS = 90 * 86400
+
 local indexCache = {
     builtAt = 0,
     players = {},   -- [compactKey] = playerIntel
@@ -33,10 +37,10 @@ local function ExtractNameFromKey(rawKey)
     if type(rawKey) ~= "string" or rawKey == "" then return nil, nil, nil end
     -- HeadHunter keys can be "Given Family", "Given Family-Realm", or "guid:..."
     if rawKey:match("^guid:") then return nil, nil, nil end
-    local first, surname = ns.Api.SplitFullName(rawKey)
+    local first, surname = FamilyLineAPI.SplitFullName(rawKey)
     if not first or not surname then return nil, nil, nil end
-    local full = ns.Api.BuildFullName(first, surname)
-    return full, surname, ns.Api.CompactName(full)
+    local full = FamilyLineAPI.BuildFullName(first, surname)
+    return full, surname, FamilyLineAPI.CompactName(full)
 end
 
 local function GetKillerKeyFromReport(rep)
@@ -85,9 +89,17 @@ function HHAdapter.IsAvailable()
     return type(db) == "table" and type(db.homes) == "table"
 end
 
+function HHAdapter.ClearIndex()
+    indexCache = {
+        builtAt = 0,
+        players = {},
+        families = {},
+    }
+end
+
 -- Strictly read-only scan across all HeadHunter_DB.homes["forever|*"] tables
 function HHAdapter.BuildIndex(nowTs)
-    local now = nowTs or ns.Api.GetServerTime()
+    local now = nowTs or FamilyLineAPI.GetServerTime()
     local players = {}
     local families = {}
 
@@ -98,11 +110,12 @@ function HHAdapter.BuildIndex(nowTs)
 
     local hhDb = _G.HeadHunter_DB
     local myFaction = nil
-    local me = ns.Api.SafeUnitIdentity("player")
+    local me = FamilyLineAPI.GetPlayerIdentity()
     if me then myFaction = me.faction end
-    local myHouse = ns.House and ns.House.GetMyHouse() or nil
-    local weekStart = ns.DB.GetWeeklyResetTimestamp(now)
-    local monthStart = ns.DB.GetMonthlyWindowStart(now)
+    local myHouse = FamilyLineAPI.GetMyHouse()
+    local myHouseId = myHouse and myHouse.houseId or nil
+    local weekStart = FamilyLineAPI.GetWeeklyResetTimestamp(now)
+    local monthStart = FamilyLineAPI.GetMonthlyWindowStart(now)
 
     local function EnsurePlayer(fullName, surname, compactKey)
         local p = players[compactKey]
@@ -110,7 +123,7 @@ function HHAdapter.BuildIndex(nowTs)
             p = {
                 fullName = fullName,
                 surname = surname,
-                surnameKey = ns.Api.NormalizeSurnameKey(surname),
+                surnameKey = FamilyLineAPI.NormalizeSurnameKey(surname),
                 compactKey = compactKey,
                 killCount = 0,
                 bullyKills = 0,
@@ -132,7 +145,7 @@ function HHAdapter.BuildIndex(nowTs)
     end
 
     local function EnsureFamily(surname)
-        local sk = ns.Api.NormalizeSurnameKey(surname)
+        local sk = FamilyLineAPI.NormalizeSurnameKey(surname)
         if not sk then return nil end
         local f = families[sk]
         if not f then
@@ -165,7 +178,7 @@ function HHAdapter.BuildIndex(nowTs)
         if not mapId then return nil end
         local cached = areaNameCache[mapId]
         if cached ~= nil then return cached or nil end
-        local name = ns.Api.GetAreaInfo and ns.Api.GetAreaInfo(mapId) or nil
+        local name = (_G.C_Map and _G.C_Map.GetAreaInfo and _G.C_Map.GetAreaInfo(mapId)) or nil
         areaNameCache[mapId] = name or false
         return name
     end
@@ -218,7 +231,7 @@ function HHAdapter.BuildIndex(nowTs)
                                     }
 
                                     local vKey = GetVictimKeyFromReport(rep)
-                                    local againstHouse = (myHouse and vKey and ns.House.GetMember(myHouse, vKey) ~= nil) and true or false
+                                    local againstHouse = (myHouseId and vKey and FamilyLineAPI.IsVerifiedMember(myHouseId, vKey)) and true or false
                                     fam.allTime.killsAgainstFaction = fam.allTime.killsAgainstFaction + 1
                                     if againstHouse then fam.allTime.killsAgainstMyHouse = fam.allTime.killsAgainstMyHouse + 1 end
                                     if ts >= monthStart then
@@ -312,14 +325,14 @@ end
 
 function HHAdapter.GetPlayerIntel(fullName)
     if not HHAdapter.IsAvailable() or not fullName then return nil end
-    local ck = ns.Api.CompactName(fullName)
+    local ck = FamilyLineAPI.CompactName(fullName)
     if not ck then return nil end
     return indexCache.players[ck]
 end
 
 function HHAdapter.GetFamilyWantedSummary(surname)
     if not HHAdapter.IsAvailable() or not surname then return nil end
-    local sk = ns.Api.NormalizeSurnameKey(surname)
+    local sk = FamilyLineAPI.NormalizeSurnameKey(surname)
     if not sk then return nil end
     return indexCache.families[sk]
 end
@@ -334,10 +347,10 @@ function HHAdapter.CollectReportsSince(sinceTs, nowTs)
     local out = {}
     if not HHAdapter.IsAvailable() then return out end
 
-    local now = nowTs or ns.Api.GetServerTime()
-    local cutoff = math.max(tonumber(sinceTs) or 0, now - ns.DB.RETENTION_SECONDS)
+    local now = nowTs or FamilyLineAPI.GetServerTime()
+    local cutoff = math.max(tonumber(sinceTs) or 0, now - DEFAULT_RETENTION_SECONDS)
     local myFaction = nil
-    local me = ns.Api.SafeUnitIdentity("player")
+    local me = FamilyLineAPI.GetPlayerIdentity()
     if me then myFaction = me.faction end
 
     for homeKey, home in pairs(_G.HeadHunter_DB.homes) do

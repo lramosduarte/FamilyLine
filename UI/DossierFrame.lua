@@ -329,7 +329,8 @@ function Dossier.Refresh()
             if show then
                 local ok, rendered = pcall(sec.render, f.extContainer, currentCtx, vm)
                 if ok and type(rendered) == "string" and rendered ~= "" then
-                    extLines[#extLines + 1] = sec.title .. ": " .. rendered
+                    local secTitle = (sec.locKey and ns.L[sec.locKey]) or sec.title
+                    extLines[#extLines + 1] = secTitle .. ": " .. rendered
                 end
             end
         end

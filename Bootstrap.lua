@@ -23,9 +23,51 @@ function Bootstrap.PrintHelp()
     ns.Print(L.HELP_RATE)
     ns.Print(L.HELP_SYNC)
     ns.Print(L.HELP_SOS)
+    ns.Print(L.HELP_EXT)
     ns.Print(L.HELP_DEBUG)
     ns.Print(L.HELP_LANG)
     ns.Print(L.HELP_VERSION)
+    if ns.Ext and ns.Ext.GetSlashCommands then
+        local extCmds = ns.Ext.GetSlashCommands()
+        for i = 1, #extCmds do
+            local c = extCmds[i]
+            ns.Print(string.format("  %s - %s", c.usage, c.helpText))
+        end
+    end
+end
+
+local function HandleExtCommand(rest)
+    local L = ns.L
+    local sub, targetId = (rest or ""):match("^(%S*)%s*(%S*)$")
+    sub = (sub and sub ~= "" and sub:lower()) or "list"
+
+    if sub == "list" then
+        local list = ns.Ext and ns.Ext.GetExtensionList and ns.Ext.GetExtensionList() or {}
+        if #list == 0 then
+            ns.Print(L.EXT_LIST_NONE)
+            return
+        end
+        ns.Print(string.format(L.EXT_LIST_HEADER, #list))
+        for i = 1, #list do
+            local m = list[i]
+            local st = m.enabled and L.EXT_STATE_ON or L.EXT_STATE_OFF
+            ns.Print(string.format(L.EXT_LIST_ROW_FMT, st, m.id, m.name, m.version, m.category))
+        end
+    elseif sub == "enable" or sub == "disable" then
+        if not targetId or targetId == "" then
+            ns.Warn("Usage: /fl ext " .. sub .. " <extId>")
+            return
+        end
+        local want = (sub == "enable")
+        local ok, err = ns.Ext.SetExtensionEnabled(targetId, want)
+        if ok then
+            ns.Print(string.format(want and L.EXT_ENABLED_MSG or L.EXT_DISABLED_MSG, targetId))
+        else
+            ns.Warn(string.format(L.EXT_ERR_MSG, tostring(err)))
+        end
+    else
+        ns.Warn(string.format(L.UNKNOWN_COMMAND, "ext " .. sub))
+    end
 end
 
 local function HandleHouseCommand(rest)
@@ -314,20 +356,8 @@ function Bootstrap.HandleSlashCommand(rawMsg)
             ns.Sync.stats.receivedMessages,
             ns.Sync.GetQueueLength()
         ))
-    elseif cmd == "hh" or cmd == "headhunter" then
-        local ok, repCount, famCount = ns.HeadhunterIngestor.RunScan()
-        if ok then
-            ns.Print(string.format("HeadHunter indexed %d reports across %d families in-memory (read-only).", repCount or 0, famCount or 0))
-        else
-            ns.Warn("HeadHunter not available: " .. tostring(repCount))
-        end
-    elseif cmd == "qsync" then
-        local ok, res = ns.QuestSync.BroadcastSnapshot(true)
-        if ok then
-            ns.Print("Broadcasted active quests to online House members.")
-        else
-            ns.Warn("QuestSync broadcast: " .. tostring(res))
-        end
+    elseif cmd == "ext" then
+        HandleExtCommand(arg)
     elseif cmd == "sos" then
         local ok, res = ns.ChatChannel.SendSOS()
         if ok then
@@ -336,13 +366,15 @@ function Bootstrap.HandleSlashCommand(rawMsg)
             ns.Warn(string.format(L.SOS_FAILED, tostring(res)))
         end
     elseif cmd == "version" then
-        local qdb = (type(_G.GetLibQuestieDB) == "function") and "QuestieDB" or nil
-        local hh = (type(_G.HeadHunter_DB) == "table") and "HeadHunter" or nil
-        local detected = {}
-        if qdb then detected[#detected + 1] = qdb end
-        if hh then detected[#detected + 1] = hh end
-        local detStr = #detected > 0 and table.concat(detected, ", ") or "none"
-        ns.Print("v" .. ns.version .. " | Prefix: " .. ns.ADDON_PREFIX .. " | Detected OptionalDeps: " .. detStr)
+        local extList = ns.Ext and ns.Ext.GetExtensionList and ns.Ext.GetExtensionList() or {}
+        local activeNames = {}
+        for i = 1, #extList do
+            if extList[i].enabled then
+                activeNames[#activeNames + 1] = extList[i].id
+            end
+        end
+        local extStr = #activeNames > 0 and table.concat(activeNames, ", ") or "none"
+        ns.Print("v" .. ns.version .. " (API v" .. tostring(ns.Ext and ns.Ext.API_VERSION or 1) .. ") | Prefix: " .. ns.ADDON_PREFIX .. " | Extensions: " .. extStr)
     elseif cmd == "debug" then
         local settings = ns.DB.GetSettings()
         local a = arg:lower()
@@ -368,6 +400,9 @@ function Bootstrap.HandleSlashCommand(rawMsg)
             ns.Print(string.format(L.LANG_UPDATED, arg, ns.GetActiveLocale()))
         end
     else
+        if ns.Ext and ns.Ext.DispatchSlashCommand and ns.Ext.DispatchSlashCommand(cmd, arg) then
+            return
+        end
         ns.Warn(string.format(L.UNKNOWN_COMMAND, cmd))
     end
 end
@@ -401,21 +436,20 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         if ns.LedgerFrame and ns.LedgerFrame.RegisterBlizzardSettings then
             ns.LedgerFrame.RegisterBlizzardSettings()
         end
-        ns.HeadhunterIngestor.Init()
-        ns.QuestSync.Init()
         if ns.House.GetMyHouse() then
             ns.ChatChannel.JoinHouseChannel()
         end
+        if ns.Ext and ns.Ext.EnableRegisteredExtensions then
+            ns.Ext.EnableRegisteredExtensions()
+        end
         ns.FireCallback("PLAYER_READY")
         local me = ns.Api.SafeUnitIdentity("player")
-        local qdb = (type(_G.GetLibQuestieDB) == "function") and "QuestieDB" or nil
-        local hh = (type(_G.HeadHunter_DB) == "table") and "HeadHunter" or nil
+        local extList = ns.Ext and ns.Ext.GetExtensionList and ns.Ext.GetExtensionList() or {}
         ns.RecordLog("BOOT", string.format(
-            "v%s ready | player=%s | qdb=%s | hh=%s | locale=%s",
+            "v%s ready | player=%s | extensions=%d | locale=%s",
             ns.version,
             me and me.fullName or "unknown",
-            qdb and "yes" or "no",
-            hh and "yes" or "no",
+            #extList,
             ns.GetActiveLocale()
         ))
         ns.Debug(string.format(ns.L.ADDON_LOADED, ns.version))

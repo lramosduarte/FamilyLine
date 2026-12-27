@@ -404,7 +404,7 @@ function Api.After(delaySeconds, callback)
     return false
 end
 
--- QuestLog & Character Race/Class bitmask helpers (for built-in QuestSync)
+-- QuestLog & Character Race/Class bitmask helpers (exposed via FamilyLineAPI)
 function Api.IsQuestCompleted(questId)
     if type(questId) ~= "number" then return false end
     if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then

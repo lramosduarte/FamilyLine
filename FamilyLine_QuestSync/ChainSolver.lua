@@ -1,7 +1,9 @@
-local _, ns = ...
+if not FamilyLineAPI or (FamilyLineAPI.API_VERSION or 1) < 2 then return end
+
+local _, extNs = ...
 
 local Solver = {}
-ns.ChainSolver = Solver
+extNs.ChainSolver = Solver
 
 Solver.MAX_DEPTH = 25
 

@@ -1,7 +1,10 @@
-local _, ns = ...
+if not FamilyLineAPI or (FamilyLineAPI.API_VERSION or 1) < 2 then return end
+
+local addonName, extNs = ...
+local EXT_ID = "questsync"
 
 local QAdapter = {}
-ns.QuestieAdapter = QAdapter
+extNs.QuestieAdapter = QAdapter
 
 local bitlib = _G.bit or _G.bit32
 if not bitlib and require then
@@ -18,10 +21,15 @@ function QAdapter.Init()
     if initTried and libRef then return true end
     initTried = true
     if type(_G.GetLibQuestieDB) == "function" then
-        local ok, lib = pcall(_G.GetLibQuestieDB, 7, ns.name)
+        local ok, lib, err = pcall(_G.GetLibQuestieDB, 7, addonName or "FamilyLine_QuestSync")
         if ok and type(lib) == "table" and lib.Quest then
             libRef = lib
+            if FamilyLineAPI.Log then
+                FamilyLineAPI.Log("INFO", EXT_ID, "QuestieDB v7 adapter initialized.")
+            end
             return true
+        elseif FamilyLineAPI.Log then
+            FamilyLineAPI.Log("DEBUG", EXT_ID, "QuestieDB v7 unavailable: " .. tostring(err or lib))
         end
     end
     return false
@@ -41,7 +49,12 @@ function QAdapter.IsAvailable()
 end
 
 function QAdapter.GetPlayerRaceMask()
-    local raceId = ns.Api.GetPlayerRaceId()
+    local me = FamilyLineAPI.GetPlayerIdentity and FamilyLineAPI.GetPlayerIdentity()
+    local raceId = me and me.raceId
+    if not raceId and type(_G.UnitRace) == "function" then
+        local _, _, rId = _G.UnitRace("player")
+        raceId = rId
+    end
     if not raceId then return nil end
     if libRef and libRef.Enum and libRef.Enum.raceMaskById and libRef.Enum.raceMaskById[raceId] then
         return libRef.Enum.raceMaskById[raceId]
@@ -53,7 +66,12 @@ function QAdapter.GetPlayerRaceMask()
 end
 
 function QAdapter.GetPlayerClassMask()
-    local classId = ns.Api.GetPlayerClassId()
+    local me = FamilyLineAPI.GetPlayerIdentity and FamilyLineAPI.GetPlayerIdentity()
+    local classId = me and me.classId
+    if not classId and type(_G.UnitClass) == "function" then
+        local _, _, cId = _G.UnitClass("player")
+        classId = cId
+    end
     if not classId then return nil end
     if bitlib and bitlib.lshift then
         return bitlib.lshift(1, classId - 1)
@@ -69,6 +87,33 @@ function QAdapter.IsMaskMatch(requiredMask, playerMask)
         return bitlib.band(requiredMask, playerMask) ~= 0
     end
     return true
+end
+
+local function ResolveZoneName(zoneOrSort)
+    if type(zoneOrSort) ~= "number" or zoneOrSort <= 0 then
+        return nil
+    end
+    if _G.C_Map and type(_G.C_Map.GetAreaInfo) == "function" then
+        local ok, areaName = pcall(_G.C_Map.GetAreaInfo, zoneOrSort)
+        if ok and type(areaName) == "string" and areaName ~= "" then
+            return areaName
+        end
+    end
+    if libRef and libRef.Support and type(libRef.Support.Get) == "function" then
+        local ok, zoneDB = pcall(libRef.Support.Get, "ZoneDB")
+        if ok and type(zoneDB) == "table" then
+            local fn = zoneDB.GetAreaName or zoneDB.GetZoneName
+            if type(fn) == "function" then
+                local ok2, areaName = pcall(fn, zoneOrSort)
+                if ok2 and type(areaName) == "string" and areaName ~= "" then
+                    return areaName
+                end
+            elseif type(zoneDB[zoneOrSort]) == "string" and zoneDB[zoneOrSort] ~= "" then
+                return zoneDB[zoneOrSort]
+            end
+        end
+    end
+    return nil
 end
 
 function QAdapter.GetQuestMeta(questId)
@@ -129,10 +174,7 @@ function QAdapter.GetQuestMeta(questId)
         end
     end
 
-    local zoneName
-    if type(zoneOrSort) == "number" and zoneOrSort > 0 then
-        zoneName = ns.Api.GetAreaInfo(zoneOrSort)
-    end
+    local zoneName = ResolveZoneName(zoneOrSort)
 
     local meta = {
         id = questId,
