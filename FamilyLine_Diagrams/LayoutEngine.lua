@@ -7,6 +7,7 @@ extNs.LayoutEngine = LayoutEngine
 
 -- Generation tier mapping (0 = top ancestors -> 3 = descendants)
 local RELATION_TIER = {
+    -- English
     grandparent = 0,
     grandfather = 0,
     grandmother = 0,
@@ -18,6 +19,7 @@ local RELATION_TIER = {
     spouse = 2,
     husband = 2,
     wife = 2,
+    partner = 2,
     brother = 2,
     sister = 2,
     cousin = 2,
@@ -26,7 +28,62 @@ local RELATION_TIER = {
     child = 3,
     nephew = 3,
     niece = 3,
+    -- Portuguese synonyms
+    avo = 0,
+    ["avô"] = 0,
+    ["avó"] = 0,
+    pai = 1,
+    mae = 1,
+    ["mãe"] = 1,
+    tio = 1,
+    tia = 1,
+    fundador = 2,
+    fundadora = 2,
+    esposa = 2,
+    esposo = 2,
+    marido = 2,
+    conjuge = 2,
+    ["cônjuge"] = 2,
+    irmao = 2,
+    ["irmão"] = 2,
+    irma = 2,
+    ["irmã"] = 2,
+    primo = 2,
+    prima = 2,
+    filho = 3,
+    filha = 3,
+    sobrinho = 3,
+    sobrinha = 3,
 }
+
+local SPOUSE_RELATIONS = {
+    spouse = true,
+    husband = true,
+    wife = true,
+    partner = true,
+    esposa = true,
+    esposo = true,
+    marido = true,
+    conjuge = true,
+    ["cônjuge"] = true,
+}
+
+local PARENT_CHILD_RELATIONS = {
+    son = true,
+    daughter = true,
+    child = true,
+    father = true,
+    mother = true,
+    filho = true,
+    filha = true,
+    pai = true,
+    mae = true,
+    ["mãe"] = true,
+}
+
+local function IsSpouseRelation(relNorm)
+    return SPOUSE_RELATIONS[relNorm] == true
+end
 
 local function NormalizeRel(rel)
     if type(rel) ~= "string" then return "" end
@@ -97,6 +154,20 @@ function LayoutEngine.BuildFamilyTreeLayout(house, canvasW, canvasH)
         end
     end
 
+    -- Identify Founder key (prefer house.founderKey, else explicit Founder relation, else first Patriarch/member)
+    local founderKey = (house.founderKey and byCompact[house.founderKey]) and house.founderKey or nil
+    if not founderKey then
+        for i = 1, #primaryMembers do
+            if NormalizeRel(primaryMembers[i].relation) == "founder" then
+                founderKey = primaryMembers[i].compactKey
+                break
+            end
+        end
+    end
+    if not founderKey and primaryMembers[1] then
+        founderKey = primaryMembers[1].compactKey
+    end
+
     -- Group primary members into generation tiers (0..3)
     local tierBuckets = { [0] = {}, [1] = {}, [2] = {}, [3] = {} }
     for i = 1, #primaryMembers do
@@ -109,39 +180,116 @@ function LayoutEngine.BuildFamilyTreeLayout(house, canvasW, canvasH)
         tierBuckets[tier][#tierBuckets[tier] + 1] = m
     end
 
-    -- Collect non-empty tiers in top-to-bottom order
-    local activeTiers = {}
+    -- Build ordered visual rows:
+    -- Inside tier 2, pair the Founder with their Spouse(s) cleanly on the primary row,
+    -- and place remaining same-generation peers/co-Patriarchs on a separate sub-row below
+    -- so edges fan out cleanly instead of piercing horizontally through other cards.
+    local MAX_PER_ROW = 5
+    local function AppendWrappedRows(activeRows, tierNum, list)
+        if #list == 0 then return end
+        local idx = 1
+        while idx <= #list do
+            local chunk = {}
+            local stopIdx = math.min(#list, idx + MAX_PER_ROW - 1)
+            for j = idx, stopIdx do
+                chunk[#chunk + 1] = list[j]
+            end
+            activeRows[#activeRows + 1] = { tier = tierNum, list = chunk }
+            idx = stopIdx + 1
+        end
+    end
+
+    local activeRows = {}
     for t = 0, 3 do
-        if #tierBuckets[t] > 0 then
-            activeTiers[#activeTiers + 1] = { tier = t, list = tierBuckets[t] }
+        local bucket = tierBuckets[t]
+        if #bucket > 0 then
+            if t == 2 and founderKey then
+                local coupleRow = {}
+                local peerRow = {}
+                local founderRec = nil
+                local founderSpouses = {}
+
+                for i = 1, #bucket do
+                    local m = bucket[i]
+                    local relNorm = NormalizeRel(m.relation)
+                    local relToKey = m.relatedTo and FamilyLineAPI.CompactName(m.relatedTo) or nil
+                    if m.compactKey == founderKey then
+                        founderRec = m
+                    elseif IsSpouseRelation(relNorm) and (relToKey == nil or relToKey == founderKey) then
+                        founderSpouses[#founderSpouses + 1] = m
+                    else
+                        peerRow[#peerRow + 1] = m
+                    end
+                end
+
+                if founderRec then
+                    coupleRow[#coupleRow + 1] = founderRec
+                end
+                for i = 1, #founderSpouses do
+                    coupleRow[#coupleRow + 1] = founderSpouses[i]
+                end
+
+                -- Reorder peerRow so any spouse pairs among peers also sit side-by-side
+                local orderedPeers = {}
+                local usedPeer = {}
+                for i = 1, #peerRow do
+                    local m = peerRow[i]
+                    if not usedPeer[m.compactKey] then
+                        usedPeer[m.compactKey] = true
+                        orderedPeers[#orderedPeers + 1] = m
+                        -- Immediately pull any spouse pointing to m
+                        for j = 1, #peerRow do
+                            local cand = peerRow[j]
+                            if not usedPeer[cand.compactKey] and IsSpouseRelation(NormalizeRel(cand.relation)) then
+                                local ck = cand.relatedTo and FamilyLineAPI.CompactName(cand.relatedTo) or nil
+                                if ck == m.compactKey then
+                                    usedPeer[cand.compactKey] = true
+                                    orderedPeers[#orderedPeers + 1] = cand
+                                end
+                            end
+                        end
+                    end
+                end
+
+                AppendWrappedRows(activeRows, 2, coupleRow)
+                AppendWrappedRows(activeRows, 2, orderedPeers)
+            else
+                AppendWrappedRows(activeRows, t, bucket)
+            end
         end
     end
 
     local nodeW = 132
     local nodeH = 44
     local padY = 34
-    local numRows = #activeTiers
+    local numRows = #activeRows
     local nodeByCompact = {}
     local altBadgeFmt = Str("DIAG_ALT_BADGE_FMT", " (+%d Alt)")
 
     for rowIdx = 1, numRows do
-        local row = activeTiers[rowIdx]
+        local row = activeRows[rowIdx]
         local list = row.list
         local y
         if numRows == 1 then
             y = H / 2
+        elseif numRows == 2 then
+            y = (rowIdx == 1) and (H * 0.30) or (H * 0.70)
         else
             y = padY + ((rowIdx - 1) * (H - (2 * padY)) / (numRows - 1))
         end
 
         local count = #list
-        local effectiveW = math.min(nodeW, math.floor((W - 24) / math.max(1, count)) - 8)
+        local effectiveW = math.min(nodeW, math.floor((W - 24) / math.max(1, count)) - 10)
         effectiveW = math.max(92, effectiveW)
-        local spacing = (W - 24) / count
+
+        -- Keep small rows (1-2 cards, e.g. Founder + Wife) comfortably grouped near center
+        local maxSpan = math.min(W - 24, count * (effectiveW + 48))
+        local startX = (W - maxSpan) / 2
+        local spacing = maxSpan / count
 
         for colIdx = 1, count do
             local m = list[colIdx]
-            local x = 12 + spacing * (colIdx - 0.5)
+            local x = startX + spacing * (colIdx - 0.5)
             local alts = altsByMain[m.compactKey] or {}
             local relLabel = m.relation or m.role or ""
             if #alts > 0 then
@@ -164,7 +312,10 @@ function LayoutEngine.BuildFamilyTreeLayout(house, canvasW, canvasH)
                 surname = house.surname,
                 houseId = house.houseId,
                 role = m.role,
+                relation = m.relation,
+                relatedTo = m.relatedTo,
                 tier = row.tier,
+                rowIdx = rowIdx,
                 alts = alts,
                 altCount = #alts,
                 x = x,
@@ -180,7 +331,7 @@ function LayoutEngine.BuildFamilyTreeLayout(house, canvasW, canvasH)
     end
 
     -- Build relationship edges
-    local founderNode = house.founderKey and nodeByCompact[house.founderKey] or layout.nodes[1]
+    local founderNode = (founderKey and nodeByCompact[founderKey]) or layout.nodes[1]
     local edgeSeen = {}
 
     local function AddEdge(fromNode, toNode, color, thickness, label)
@@ -210,14 +361,20 @@ function LayoutEngine.BuildFamilyTreeLayout(house, canvasW, canvasH)
 
             if targetNode then
                 local col = { 0.45, 0.78, 0.95, 0.85 }
-                if relNorm == "spouse" or relNorm == "husband" or relNorm == "wife" then
+                local thick = 2.2
+                if IsSpouseRelation(relNorm) then
                     col = { 1.0, 0.82, 0.35, 0.95 }
-                elseif relNorm == "son" or relNorm == "daughter" or relNorm == "father" or relNorm == "mother" then
+                    thick = 2.6
+                elseif PARENT_CHILD_RELATIONS[relNorm] then
                     col = { 0.35, 0.9, 0.65, 0.85 }
                 end
-                AddEdge(targetNode, node, col, 2.2, m.relation)
+                AddEdge(targetNode, node, col, thick, m.relation)
             elseif founderNode and node.id ~= founderNode.id then
-                AddEdge(founderNode, node, { 0.55, 0.62, 0.75, 0.55 }, 1.6, m.relation)
+                local col = IsSpouseRelation(relNorm)
+                    and { 1.0, 0.82, 0.35, 0.95 }
+                    or { 0.55, 0.62, 0.75, 0.55 }
+                local thick = IsSpouseRelation(relNorm) and 2.6 or 1.6
+                AddEdge(founderNode, node, col, thick, m.relation)
             end
         end
     end

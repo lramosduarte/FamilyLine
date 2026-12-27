@@ -2,6 +2,14 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [0.4.2] - 2026-12-27
+
+### Fixed
+- **Family Tree Diagram Layout (`FamilyLine_Diagrams`):**
+  - Paired the House Founder and their `Spouse`/`Wife`/`Husband` side-by-side in the center of the core row with a clean gold link instead of scattering them alphabetically.
+  - Placed co-Patriarchs, siblings, and other same-generation members on a dedicated sub-row below (with balanced 2-row spacing and 5-per-row wrapping) so relationship lines fan out cleanly without piercing horizontally through unrelated cards.
+  - Added Portuguese kinship synonyms (`Esposa`, `Marido`, `Pai`, `Mãe`, `Filho`, `Filha`, `Irmão`, `Irmã`, `Avô`, `Avó`, etc.) and `relatedTo` context in card hover tooltips.
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed

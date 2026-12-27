@@ -251,7 +251,11 @@ function Diagrams.RenderInto(panel)
             GameTooltip:ClearLines()
             GameTooltip:AddLine(n.fullName or n.title, 1, 0.82, 0)
             if n.subtitle and n.subtitle ~= "" then
-                GameTooltip:AddLine(n.subtitle, 0.85, 0.9, 1)
+                local sub = n.subtitle
+                if n.relatedTo and n.relatedTo ~= "" then
+                    sub = sub .. " (" .. n.relatedTo .. ")"
+                end
+                GameTooltip:AddLine(sub, 0.85, 0.9, 1)
             end
             if n.alts and #n.alts > 0 then
                 GameTooltip:AddLine(string.format(Str("DIAG_TOOLTIP_ALTS", "Alts: %s"), table.concat(n.alts, ", ")), 0.65, 0.85, 0.65, true)

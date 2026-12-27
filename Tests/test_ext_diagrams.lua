@@ -99,6 +99,42 @@ return function(ctx)
     FamilyLineAPI.GetVerifiedHouseMembers = origGetMembers
     if not okTree then error(treeErr) end
 
+    -- 4B. Same-generation Founder + Wife + Co-Patriarch friends fan-out (no overlapping horizontal skewer!)
+    local fanHouse = {
+        houseId = "Bodock#100",
+        displayName = "House Bodock",
+        surname = "Bodock",
+        founderKey = "wolwexxbodock",
+        members = {
+            wolwexxbodock = true,
+            idrilbodock = true,
+            alricbodock = true,
+            brambodock = true,
+            cyrusbodock = true,
+        },
+    }
+    FamilyLineAPI.GetVerifiedHouseMembers = function(houseId)
+        if houseId ~= fanHouse.houseId then return {} end
+        return {
+            { compactKey = "alricbodock", fullName = "Alric Bodock", role = "PATRIARCH" },
+            { compactKey = "brambodock", fullName = "Bram Bodock", role = "PATRIARCH" },
+            { compactKey = "cyrusbodock", fullName = "Cyrus Bodock", role = "PATRIARCH" },
+            { compactKey = "idrilbodock", fullName = "Idril Bodock", role = "MEMBER", relation = "Wife", relatedTo = "Wolwexx Bodock" },
+            { compactKey = "wolwexxbodock", fullName = "Wolwexx Bodock", role = "PATRIARCH", relation = "Founder" },
+        }
+    end
+    local okFan, fanErr = pcall(function()
+        local fanLayout = extNs.DiagramsTab.BuildFamilyTreeLayout(fanHouse, 620, 340)
+        local byId = {}
+        for i = 1, #fanLayout.nodes do byId[fanLayout.nodes[i].id] = fanLayout.nodes[i] end
+        ctx.AssertEq(byId.wolwexxbodock.y, byId.idrilbodock.y, "Founder and Wife sit side-by-side on the same core row")
+        ctx.Assert(byId.alricbodock.y > byId.wolwexxbodock.y, "Co-Patriarch peers sit cleanly on a separate row below Founder + Wife")
+        ctx.AssertEq(byId.alricbodock.y, byId.brambodock.y, "Co-Patriarch peers align horizontally on the peer row")
+        ctx.AssertEq(byId.brambodock.y, byId.cyrusbodock.y, "All 3 Co-Patriarchs align on peer row")
+    end)
+    FamilyLineAPI.GetVerifiedHouseMembers = origGetMembers
+    if not okFan then error(fanErr) end
+
     -- 5. Diplomacy & Feud layout: Hub center, Allied/Rival left, Enemy right, thickness [1.5, 4.5]
     local origGetAllHouses = FamilyLineAPI.GetAllHouses
     local origGetDip = FamilyLineAPI.GetHouseDiplomacy
