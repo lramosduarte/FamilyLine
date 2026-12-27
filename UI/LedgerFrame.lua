@@ -106,18 +106,71 @@ function Ledger.CycleLanguage()
 end
 
 -- Pure UI Management Helpers (100% unit-testable in LuaJIT)
-function Ledger.CycleMemberRole(targetFullName)
+function Ledger.GetNextMemberRole(targetFullName)
+    local house = ns.House and ns.House.GetMyHouse()
+    if not house then return nil, nil, false, "NO_HOUSE" end
+    local mem = ns.House.GetMember(house, targetFullName)
+    if not mem then return nil, nil, false, "MEMBER_NOT_FOUND" end
+    local curRole = mem.role
+    local nextRole = ns.House.ROLE.ELDER
+    if curRole == ns.House.ROLE.ELDER then
+        nextRole = ns.House.ROLE.PATRIARCH
+    elseif curRole == ns.House.ROLE.PATRIARCH then
+        nextRole = ns.House.ROLE.MEMBER
+    end
+    local needsConfirm = (curRole == ns.House.ROLE.PATRIARCH or nextRole == ns.House.ROLE.PATRIARCH)
+    return curRole, nextRole, needsConfirm, nil
+end
+
+function Ledger.CycleMemberRole(targetFullName, opts)
+    opts = opts or {}
     local house = ns.House and ns.House.GetMyHouse()
     if not house then return false, "NO_HOUSE" end
     local mem = ns.House.GetMember(house, targetFullName)
     if not mem then return false, "MEMBER_NOT_FOUND" end
-    local nextRole = ns.House.ROLE.ELDER
-    if mem.role == ns.House.ROLE.ELDER then
-        nextRole = ns.House.ROLE.PATRIARCH
-    elseif mem.role == ns.House.ROLE.PATRIARCH then
-        nextRole = ns.House.ROLE.MEMBER
+    local me = ns.Api.SafeUnitIdentity("player")
+    if me and me.compactKey == mem.compactKey and not opts.allowSelf then
+        return false, "SELF_ROLE_PROTECTED"
     end
+    local _, nextRole = Ledger.GetNextMemberRole(mem.fullName)
     return ns.House.SetMemberRole(mem.fullName, nextRole)
+end
+
+local function EnsureConfirmPopups()
+    if not _G.StaticPopupDialogs then return false end
+    if not _G.StaticPopupDialogs["FAMILYLINE_CONFIRM_ROLE"] then
+        _G.StaticPopupDialogs["FAMILYLINE_CONFIRM_ROLE"] = {
+            text = "%s",
+            button1 = _G.ACCEPT or "Confirm",
+            button2 = _G.CANCEL or "Cancel",
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+            OnAccept = function(_, data)
+                if type(data) == "table" and type(data.onConfirm) == "function" then
+                    data.onConfirm()
+                end
+            end,
+        }
+    end
+    if not _G.StaticPopupDialogs["FAMILYLINE_CONFIRM_REMOVE"] then
+        _G.StaticPopupDialogs["FAMILYLINE_CONFIRM_REMOVE"] = {
+            text = "%s",
+            button1 = _G.ACCEPT or "Confirm",
+            button2 = _G.CANCEL or "Cancel",
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+            OnAccept = function(_, data)
+                if type(data) == "table" and type(data.onConfirm) == "function" then
+                    data.onConfirm()
+                end
+            end,
+        }
+    end
+    return type(_G.StaticPopup_Show) == "function"
 end
 
 function Ledger.CycleHouseDiplomacy(targetHouseId)
@@ -666,10 +719,21 @@ local function BuildMyHousePanel(panel)
     end)
     manageBox.pendingBar:Hide()
 
-    -- Roster header + pagination buttons
+    -- Roster header + pagination buttons + Reclaim Patriarch button (shown only if key holder lost Patriarch)
     manageBox.rosterLabel = manageBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     manageBox.rosterLabel:SetPoint("TOPLEFT", manageBox, "TOPLEFT", 14, -198)
     BindLoc(manageBox.rosterLabel, "HOUSE_ROSTER_HDR")
+
+    manageBox.reclaimBtn = CreateButton(manageBox, "HOUSE_BTN_RECLAIM", 336, -195, 140, 18, function()
+        local ok, res = ns.House.ReclaimPatriarchWithKey()
+        if not ok then
+            ns.Warn(string.format(ns.L.HOUSE_ERROR, tostring(res)))
+        else
+            ns.Print(string.format(ns.L.HOUSE_RECLAIMED, res.fullName))
+        end
+        panel.Refresh()
+    end)
+    manageBox.reclaimBtn:Hide()
 
     manageBox.rosterPrevBtn = CreateButton(manageBox, "ENEMIES_BTN_PREV", 482, -195, 70, 18, function()
         if rosterPage > 1 then rosterPage = rosterPage - 1; panel.Refresh() end
@@ -755,6 +819,14 @@ local function BuildMyHousePanel(panel)
             manageBox.rosterNextBtn:Hide()
         end
 
+        if manageBox.reclaimBtn then
+            if ns.House.CanReclaimPatriarch and ns.House.CanReclaimPatriarch() then
+                manageBox.reclaimBtn:Show()
+            else
+                manageBox.reclaimBtn:Hide()
+            end
+        end
+
         for i = 1, #manageBox.rows do
             local row = manageBox.rows[i]
             local m = pg.items[i]
@@ -771,16 +843,28 @@ local function BuildMyHousePanel(panel)
                     })
                 end)
 
-                if isPatriarch then
+                if isPatriarch and m.compactKey ~= myKey then
                     row.roleBtn:SetText(m.role)
                     row.roleBtn:SetScript("OnClick", function()
-                        local ok, res = Ledger.CycleMemberRole(m.fullName)
-                        if not ok then
-                            ns.Warn(string.format(L.HOUSE_ERR_ROLE, tostring(res)))
-                        else
-                            ns.Print(string.format(L.HOUSE_ROLE_SET, res.fullName, res.role))
+                        local curRole, nextRole, needsConfirm = Ledger.GetNextMemberRole(m.fullName)
+                        local function ApplyRole()
+                            local ok, res = Ledger.CycleMemberRole(m.fullName)
+                            if not ok then
+                                ns.Warn(string.format(L.HOUSE_ERR_ROLE, tostring(res)))
+                            else
+                                ns.Print(string.format(L.HOUSE_ROLE_SET, res.fullName, res.role))
+                            end
+                            panel.Refresh()
                         end
-                        panel.Refresh()
+                        if needsConfirm and EnsureConfirmPopups() then
+                            local promptFmt = (nextRole == ns.House.ROLE.PATRIARCH)
+                                and L.HOUSE_CONFIRM_PROMOTE_PATRIARCH
+                                or L.HOUSE_CONFIRM_DEMOTE_PATRIARCH
+                            local prompt = string.format(promptFmt, m.fullName, tostring(nextRole or "MEMBER"))
+                            _G.StaticPopup_Show("FAMILYLINE_CONFIRM_ROLE", prompt, nil, { onConfirm = ApplyRole })
+                        else
+                            ApplyRole()
+                        end
                     end)
                     row.roleBtn:Show()
                 else
@@ -800,13 +884,21 @@ local function BuildMyHousePanel(panel)
 
                 if isLeader and m.compactKey ~= myKey then
                     row.rmBtn:SetScript("OnClick", function()
-                        local ok, err = ns.House.RemoveMember(m.fullName)
-                        if not ok then
-                            ns.Warn(string.format(L.HOUSE_ERR_REMOVE, tostring(err)))
-                        else
-                            ns.Print(string.format(L.HOUSE_REMOVED_OK, m.fullName))
+                        local function ApplyRemove()
+                            local ok, err = ns.House.RemoveMember(m.fullName)
+                            if not ok then
+                                ns.Warn(string.format(L.HOUSE_ERR_REMOVE, tostring(err)))
+                            else
+                                ns.Print(string.format(L.HOUSE_REMOVED_OK, m.fullName))
+                            end
+                            panel.Refresh()
                         end
-                        panel.Refresh()
+                        if EnsureConfirmPopups() then
+                            local prompt = string.format(L.HOUSE_CONFIRM_REMOVE_MEMBER, m.fullName)
+                            _G.StaticPopup_Show("FAMILYLINE_CONFIRM_REMOVE", prompt, nil, { onConfirm = ApplyRemove })
+                        else
+                            ApplyRemove()
+                        end
                     end)
                     row.rmBtn:Show()
                 else

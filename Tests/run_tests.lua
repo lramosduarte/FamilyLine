@@ -1594,14 +1594,41 @@ AssertEq(ledgerF.tabButtons.myhouse._text, "My House", "Tab label restored to En
 -- ============================================================
 -- 14. Full UI Management (Zero Slash Commands Needed) & Blizzard Options
 -- ============================================================
--- Inline Role Cycling: MEMBER -> ELDER -> PATRIARCH -> MEMBER
+-- Inline Role Cycling: MEMBER -> ELDER -> PATRIARCH -> MEMBER (with confirmation flags & self-demotion guard)
+do
 Assert(ns.House.VerifyMember("Talia Bodock", { relation = "Sister", relatedTo = "Wolwexx Bodock" }), "Adds Talia Bodock for UI management test")
+local cR1, nR1, conf1 = ns.LedgerFrame.GetNextMemberRole("Talia Bodock")
+AssertEq(cR1, "MEMBER", "Talia starts as MEMBER")
+AssertEq(nR1, "ELDER", "Next role after MEMBER is ELDER")
+AssertEq(conf1, false, "MEMBER -> ELDER does not require Patriarch confirmation popup")
 local okRole1, memR1 = ns.LedgerFrame.CycleMemberRole("Talia Bodock")
 Assert(okRole1 and memR1.role == "ELDER", "CycleMemberRole promotes MEMBER -> ELDER")
+
+local _, nR2, conf2 = ns.LedgerFrame.GetNextMemberRole("Talia Bodock")
+AssertEq(nR2, "PATRIARCH", "Next role after ELDER is PATRIARCH")
+AssertEq(conf2, true, "ELDER -> PATRIARCH requires explicit confirmation popup")
 local okRole2, memR2 = ns.LedgerFrame.CycleMemberRole("Talia Bodock")
 Assert(okRole2 and memR2.role == "PATRIARCH", "CycleMemberRole promotes ELDER -> PATRIARCH (co-founder)")
+
+-- Self-demotion via UI CycleMemberRole is blocked even when another Patriarch exists!
+local okSelfBlock, errSelfBlock = ns.LedgerFrame.CycleMemberRole("Wolwexx Bodock")
+AssertEq(okSelfBlock, false, "CycleMemberRole refuses accidental self-demotion in UI")
+AssertEq(errSelfBlock, "SELF_ROLE_PROTECTED", "Returns SELF_ROLE_PROTECTED on self role cycle")
+
+-- If player was demoted externally/manually while holding the valid signing key, ReclaimPatriarchWithKey restores PATRIARCH
+Assert(ns.House.SetMemberRole("Wolwexx Bodock", "MEMBER"), "Simulates accidental self-demotion while Talia is co-Patriarch")
+AssertEq(ns.House.IsPatriarch(myHouse), false, "Player is temporarily MEMBER")
+AssertEq(ns.House.CanReclaimPatriarch(), true, "CanReclaimPatriarch returns true for valid signing-key holder")
+local okReclaim, recMem = ns.House.ReclaimPatriarchWithKey()
+Assert(okReclaim == true and recMem.role == "PATRIARCH", "ReclaimPatriarchWithKey restores PATRIARCH and re-signs manifest")
+AssertEq(ns.House.CanReclaimPatriarch(), false, "CanReclaimPatriarch returns false once already PATRIARCH")
+
+local _, nR3, conf3 = ns.LedgerFrame.GetNextMemberRole("Talia Bodock")
+AssertEq(nR3, "MEMBER", "Next role after PATRIARCH is MEMBER")
+AssertEq(conf3, true, "PATRIARCH -> MEMBER requires explicit confirmation popup")
 local okRole3, memR3 = ns.LedgerFrame.CycleMemberRole("Talia Bodock")
 Assert(okRole3 and memR3.role == "MEMBER", "CycleMemberRole cycles PATRIARCH -> MEMBER cleanly")
+end
 
 -- Inline Diplomacy Cycling: ALLIED -> RIVAL -> NEUTRAL -> ALLIED
 local okDip1, dip1 = ns.LedgerFrame.CycleHouseDiplomacy(otherHid)

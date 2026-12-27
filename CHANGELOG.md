@@ -2,6 +2,15 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [0.4.1] - 2026-12-27
+
+### Fixed
+- **Accidental Self-Demotion Protection (My House Roster):**
+  - Hid the inline one-click role button on your own character's row in *My House* (preventing an accidental self-demotion when promoting another member re-sorts the roster) and guarded `CycleMemberRole` with `SELF_ROLE_PROTECTED`.
+  - Added native Blizzard confirmation popups (`StaticPopup_Show`) before promoting a member to **`PATRIARCH`**, demoting a **`PATRIARCH`**, or removing a member (`X`).
+- **Signing-Key Patriarch Recovery:**
+  - Added **`/fl house reclaim`** and an automatic **`Reclaim Patriarch` / `Recuperar Patriarca`** button in *My House* for any verified member holding the House's valid local signing key who lost their `PATRIARCH` role.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

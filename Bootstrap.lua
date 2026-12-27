@@ -181,6 +181,13 @@ local function HandleHouseCommand(rest)
             return
         end
         ns.Print(string.format(L.HOUSE_ROLE_SET, res.fullName, res.role))
+    elseif sub == "reclaim" then
+        local ok, res = ns.House.ReclaimPatriarchWithKey()
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_RECLAIMED, res.fullName))
     elseif sub == "deny" then
         local first, sur, reason = args:match("^(%S+)%s+(%S+)%s*(.-)$")
         if not first or not sur then

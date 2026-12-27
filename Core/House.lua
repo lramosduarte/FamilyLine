@@ -479,6 +479,46 @@ function House.SetMemberRole(targetFullName, newRole, actorFullName)
     return true, mem
 end
 
+function House.CanReclaimPatriarch(actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false end
+    if House.IsPatriarch(house, actorFullName) then return false end
+    local key = House.GetMySigningKey()
+    if not key or key == "" then return false end
+    if house.pubFingerprint and ns.Crypto.DerivePublicFingerprint(key) ~= house.pubFingerprint then
+        return false
+    end
+    local actor = GetActorIdentity(actorFullName)
+    if not actor or not actor.compactKey then return false end
+    return house.members[actor.compactKey] ~= nil
+end
+
+function House.ReclaimPatriarchWithKey(actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    local key = House.GetMySigningKey()
+    if not key or key == "" then
+        return false, "NO_HOUSE_KEY"
+    end
+    local expectedFp = ns.Crypto.DerivePublicFingerprint(key)
+    if house.pubFingerprint and house.pubFingerprint ~= expectedFp then
+        return false, "KEY_FINGERPRINT_MISMATCH"
+    end
+    local actor = GetActorIdentity(actorFullName)
+    if not actor or not actor.compactKey then
+        return false, "NO_PLAYER_IDENTITY"
+    end
+    local mem = house.members[actor.compactKey]
+    if not mem then
+        return false, "MEMBER_NOT_FOUND"
+    end
+    mem.role = House.ROLE.PATRIARCH
+    BumpAndSign(house, key, actor.fullName)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    ns.RecordLog("HOUSE", "Reclaimed PATRIARCH role using local House signing key for " .. house.houseId)
+    return true, mem
+end
+
 function House.RemoveMember(targetFullName, actorFullName)
     local house = House.GetMyHouse()
     if not house then return false, "NO_HOUSE" end
