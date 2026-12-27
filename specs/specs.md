@@ -1,7 +1,7 @@
 # FamilyLine — Master Product & Modular Architecture Specification
 
-> **Status:** v0.4.0 Ready — Modular Core & Monorepo Satellite Extensions Implemented (Phases 8A–8E Complete; 620 Offline Tests Passing)  
-> **Addon Name:** `FamilyLine` (Slash commands: `/fl`, `/familyline`, `/fc`; Sync prefix: `FamLn1`; Public API: `FamilyLineAPI` v2)  
+> **Status:** v0.5.0 Released — Modular Core (`FamilyLineAPI` v3), Sworn Enemy Feuds, 2-Hop Allied Spotlight Diagrams & Per-Module `AGENTS.md` (663 Offline Tests Passing)  
+> **Addon Name:** `FamilyLine` (Slash commands: `/fl`, `/familyline`, `/fc`; Sync prefix: `FamLn1`; Public API: `FamilyLineAPI` v3)  
 > **Target Client:** World of Warcraft: Forever (`## Interface: 16001, 16002, 16003`, 12.0/Midnight UI engine)  
 > **Default Language:** English (`enUS`) — core, docs, UI, and tests are 100% English; translations ship exclusively as optional satellite addons (`FamilyLine_Locale_*`).
 
@@ -111,7 +111,7 @@ All Core modules and Extensions MUST obey WoW: Forever's 12.0/Midnight engine co
 
 Detailed algorithms, data structures, and invariants live in each Core module spec:
 
-- **Houses & Zero-Trust Verification ([houses-chat.md](modules/houses-chat.md)):** Independent same-faction Houses (`Surname#XXXX`), roles (`PATRIARCH` co-founders, `ELDER`, `MEMBER`), configurable verification policy (`LEADERS_ONLY` | `ANY_VERIFIED_MEMBER`), kinship relations (`Father`, `Mother`, `Brother`, `Sister`, `Son`, `Daughter`, `Spouse`, `Cousin`, `Uncle`, `Aunt`, `Grandparent`, `Alt`), pure-Lua SHA-256/HMAC manifest signing & password challenges, diplomacy (`ALLIED`, `NEUTRAL`, `RIVAL`), and managed Family Chat channel + `/fl sos`.
+- **Houses, Diplomacy & Sworn Enemy Feuds ([houses-chat.md](modules/houses-chat.md)):** Independent same-faction Houses (`Surname#XXXX`), roles (`PATRIARCH` co-founders, `ELDER`, `MEMBER`), configurable verification policy (`LEADERS_ONLY` | `ANY_VERIFIED_MEMBER`), kinship relations (`Father`, `Mother`, `Brother`, `Sister`, `Son`, `Daughter`, `Spouse`, `Cousin`, `Uncle`, `Aunt`, `Grandparent`, `Alt`), pure-Lua SHA-256/HMAC manifest signing & password challenges, same-faction diplomacy (`ALLIED`, `NEUTRAL`, `RIVAL`), opposite-faction Sworn Enemy declarations (`SWORN_ENEMY` synced inside the signed manifest), 2-hop allied relation queries (`GetAlliedRelationsForTarget`), and managed Family Chat channel + `/fl sos`.
 - **Dual-Axis Reputation & Tracker ([reputation-tracker.md](modules/reputation-tracker.md)):** Opposite-faction aggression score (`0–1000`, `Peaceful` -> `Nemesis`) + behavior tags (`KoS`, `Ganker`, `CorpseCamper`, `Pack`, `FairDuelist`, `Peaceful`) + Weekly/Monthly/All-Time kill ledgers with 60s witness dedup and 35-day compaction. Same-faction trust score (`-1000..+1000`, `Infamous` -> `Revered`) + social tags + 1-rating-per-author + 72h proof-of-encounter gate.
 - **3-Ring P2P Sync ([p2p-sync.md](modules/p2p-sync.md)):** Ring 1 (`WHISPER` to House & Allies), Ring 2 (`GUILD`/`PARTY`/`RAID` digest `HELLO`), Ring 3 (continuous out-of-combat peer `WHISPER` gossip), 210-byte Adler-32 chunking, token-bucket throttling, and `EXT` envelope routing for extensions.
 - **Core UI Shell ([core-ui.md](modules/core-ui.md)):** Minimal 1–2 line Tooltip, taint-safe right-click Family Dossier (friendly & enemy), main Ledger host window (`My House`, `Enemy Families`, `Faction & Allies`, `Network & Modules` + dynamic extension tabs), Blizzard Settings host, and `/fl` slash router.

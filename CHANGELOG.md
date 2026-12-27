@@ -2,6 +2,18 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [0.5.0] - 2026-12-27
+
+### Added
+- **Sworn Enemy Feuds (`SWORN_ENEMY`) & 2-Hop Allied Intelligence (`FamilyLineAPI` v3):**
+  - Leaders (`PATRIARCH`/`ELDER`) can now declare opposite-faction families as **`SWORN_ENEMY`** via `/fl house feud <Surname> [sworn|clear]`, the Enemy **Family Dossier** (`Sworn Enemy` / `Clear Feud`), or the **Diplomacy & Feuds** quick action button. Declarations are signed inside the House manifest (`enemy:<surnameKey>`) and synced across peers over `FamLn1` with full wire compatibility.
+  - Added `House.GetAlliedRelationsForTarget` (and `FamilyLineAPI` v3 facade methods `IsHouseLeader`, `SetHouseDiplomacy`, `SetEnemyFeud`, `GetEnemyFeud`, `GetHouseEnemyFeuds`, `GetAlliedRelationsForTarget`) to discover 2-hop relations across Allied Houses (`SWORN_ENEMY`, recent `ATTACKED_ALLY` kills, and same-faction `RIVAL`/`ALLIED` links).
+  - Enemy unit **Tooltips** now display `[SWORN ENEMY]` for your own House feuds and `"Sworn Enemy of Allied: <House>"` when an Allied House declared them as a Sworn Enemy.
+- **`FamilyLine_Diagrams` — Diplomacy Filters & 2-Hop Spotlight Search:**
+  - Added quick filter buttons in `Diplomacy & Feuds`: **`All`**, **`Allies`** (includes known Neutral same-faction Houses so the map is never empty), **`Enemies`**, and **`Feuds`** (Sworn Enemies of your House and Allied Houses).
+  - Added a live **Search** box (`BuildFocusedRelationshipLayout`) that switches the canvas into a 3-column **2-Hop Spotlight Graph** (`Your House` → `Bridging Allied Houses` → `Searched Target`), showing whether a searched family is a Sworn Enemy or Rival of your Allies, with a quick mark action for House leaders.
+- **Per-Module `AGENTS.md` Context Hierarchy:** Added dedicated `AGENTS.md` files inside `Core/`, `UI/`, `FamilyLine_Diagrams/`, `FamilyLine_HeadHunter/`, `FamilyLine_QuestSync/`, and `FamilyLine_Locale_ptBR/` (excluded from release zips via `.pkgmeta`).
+
 ## [0.4.2] - 2026-12-27
 
 ### Fixed

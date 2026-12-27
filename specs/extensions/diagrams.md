@@ -16,7 +16,12 @@
 
 Adds an interactive node-and-edge canvas tab (**Diagrams**) to FamilyLine's main window using native WoW `CreateLine()` graphics:
 1. **Family Tree:** Arranges verified members of your House by generation (`Grandparent` -> `Father`/`Mother` -> `Founder`/`Spouse`/`Brother`/`Sister` -> `Son`/`Daughter`), groups `Alt` characters onto their main's card (`+N Alt`), and links kinship edges.
-2. **Diplomacy & Feud Map:** Centers your House as a hub connected to **Allied** (cyan) and **Rival** (orange) same-faction Houses on the left, and top hostile **Enemy Families** (crimson, line width scaled by weekly kills + `[WANTED]` indicator) on the right.
+2. **Diplomacy & Feud Map (Filterable + 2-Hop Spotlight Search):**
+   - **Quick Filters:** `ALL` (Allies/Rivals left, Top Enemies & Sworn Feuds right), `ALLIES` (Allied, Rival, and known Neutral same-faction Houses), `ENEMIES` (Hostile enemy families + declared Sworn Enemies), `FEUDS` (only Sworn Enemies of your House or of your Allied Houses).
+   - **Live Name Search (`BuildFocusedRelationshipLayout`):** Typing a surname or House name switches the canvas into a **3-column 2-Hop Spotlight Graph**:
+     - Left: `Your House (Hub)`
+     - Middle: Allied Houses bridging you to the searched target (highlighting **`SWORN ENEMY`**, **`ATTACKED ALLY`**, **`RIVAL`**, or **`ALLIED`** links)
+     - Right: Searched Enemy Family or Same-Faction House in spotlight, with direct relation edge from your House and a leader quick-action button (`Mark Sworn Enemy` / `Clear Feud` or `Cycle Diplomacy`).
 
 Extracting Diagrams into a satellite addon keeps 590+ lines of layout geometry and canvas rendering completely isolated from Core UI (`UI/LedgerFrame.lua`).
 
@@ -43,7 +48,9 @@ Mapped in `.pkgmeta` under `move-folders: FamilyLine/FamilyLine_Diagrams: Family
 ### 3.1 Core Queries Read
 - `FamilyLineAPI.GetMyHouse()`
 - `FamilyLineAPI.GetVerifiedHouseMembers(houseId)`
-- `FamilyLineAPI.GetHouse(houseId)` / `GetAllHouses()` / `GetHouseDiplomacy(targetHouseId)`
+- `FamilyLineAPI.GetHouse(houseId)` / `GetAllHouses()` / `GetHouseDiplomacy(targetHouseId)` / `IsHouseLeader(houseId)`
+- `FamilyLineAPI.GetEnemyFeud(surname, houseId)` / `GetHouseEnemyFeuds(houseId)` / `GetAlliedRelationsForTarget(target, opts)`
+- `FamilyLineAPI.SetEnemyFeud(surname, status)` / `SetHouseDiplomacy(houseId, status)` *(leader-guarded quick mark buttons)*
 - `FamilyLineAPI.ListEnemyFamilies()` / `GetEnemyLedger(surname)`
 - `FamilyLineAPI.GetExternalIntelProviders()` *(read-only optional check for `[WANTED]` badge on enemy feud nodes)*
 - `FamilyLineAPI.OpenDossierForPlayer(fullName)` / `OpenDossierForHouse(houseId)` / `OpenDossierForSurname(surname, true)` *(node click actions)*
@@ -51,11 +58,11 @@ Mapped in `.pkgmeta` under `move-folders: FamilyLine/FamilyLine_Diagrams: Family
 
 ### 3.2 Hooks Registered
 - **Lifecycle:** `RegisterExtension("diagrams", { name = "Visual Diagrams", category = "ui", defaultEnabled = true, onEnable, onDisable })`
-- **Storage:** `GetExtensionCharDB("diagrams")` -> `{ lastMode = "TREE" | "DIPLOMACY" }` (optional UI state persistence).
+- **Storage:** `GetExtensionCharDB("diagrams")` -> `{ lastMode = "tree" | "diplomacy", lastFilter = "ALL" | "ALLIES" | "ENEMIES" | "FEUDS" }`.
 - **UI Slots:**
   - `RegisterMainTab({ id = "diagrams", extId = "diagrams", locKey = "TAB_DIAGRAMS", order = 40, width = 86, createFrame, onShow })`
 - **Callbacks Subscribed:**
-  - `HOUSE_UPDATED`, `DIPLOMACY_UPDATED`, `REPUTATION_UPDATED`, `LOCALE_CHANGED` (marks canvas dirty so next `onShow` or live view refreshes cleanly).
+  - `HOUSE_UPDATED`, `DIPLOMACY_UPDATED`, `FEUD_UPDATED`, `REPUTATION_UPDATED`, `LOCALE_CHANGED` (marks canvas dirty so next `onShow` or live view refreshes cleanly).
 - **Strings:** `RegisterExtensionStrings("diagrams", "enUS", ...)`
 
 ---

@@ -42,7 +42,7 @@ World of Warcraft: Forever gives every character a native **First Name + Surname
   - **`FamilyLine_QuestSync` (Questie / QuestieDB Contract v7):** Syncs active quests among verified members of your House and recursively traverses `preQuestSingle` (OR shortest branch) and `preQuestGroup` (AND) graphs to generate an ordered **Catch-Up Checklist** (with starter NPC and zone).
   - **`FamilyLine_Diagrams` (Interactive Visual Diagrams — `/fl` → Diagrams):**
     - **Family Tree:** Automatically arranges verified relatives by generation (`Grandparent` → `Father`/`Mother` → `Founder`/`Spouse`/`Brother`/`Sister` → `Son`/`Daughter`), groups `Alt` characters onto their main's card (`+N Alt`), and connects kinship edges with native WoW `CreateLine()` graphics—click any card to open its Dossier.
-    - **Diplomacy & Feuds Map:** Centers your House as a Hub linked to **Allied** (cyan) and **Rival** (orange) Houses on the left and your top hostile **Enemy Families** (crimson, line thickness scaled by weekly kills + `[WANTED]` highlight) on the right.
+    - **Diplomacy & Feuds Map (Filterable + 2-Hop Spotlight Search):** Filter by **All**, **Allies** (including Neutral Houses), **Enemies**, or **Feuds**, or search any surname/House to open a 3-column **2-Hop Spotlight Graph** showing whether the searched family is a **Sworn Enemy** or **Rival** of your Allied Houses—plus a quick leader action to declare or clear Sworn Enemies.
   - **`FamilyLine_Locale_*`:** Ships in **English (`enUS`)** by default with optional satellite language packs (`FamilyLine_Locale_ptBR`) and a stable public **`FamilyLineAPI` v2** contract for future plugins.
 
 ---
@@ -105,6 +105,8 @@ Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations
 | `/fl house policy <leaders\|any>` | Set who can verify new members |
 | `/fl house pass <Pass> [auto\|approval]` | Configure optional House invite password and join policy |
 | `/fl house <ally\|rival\|neutral> <HouseId>` | Set diplomacy status with another same-faction House |
+| `/fl house feud <Surname> [sworn\|clear]` | Declare or clear an opposite-faction family as a Sworn Enemy (synced in manifest) |
+| `/fl house reclaim` | Reclaim `PATRIARCH` role if you hold the House's local signing key |
 | `/fl rep <Surname>` | Print opposite-faction family reputation & Weekly/Monthly/All-Time kills |
 | `/fl logkill <First Last> [gank\|kos\|fair\|pack]` | Manually record an enemy PvP kill |
 | `/fl rate <HouseId> <pos\|neu\|neg> [tag]` | Rate a same-faction House (requires 72h encounter) |
@@ -171,7 +173,7 @@ Additional language packs (`FamilyLine_Locale_<code>`) and third-party plugins i
 luajit Tests/run_tests.lua
 ```
 
-Runs 620+ offline unit and protocol simulation tests covering Core-only operation, pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, `FamilyLineAPI` v2 lifecycle & v1→v2 DB migration, isolated satellite extension suites (`FamilyLine_HeadHunter`, `FamilyLine_QuestSync`, `FamilyLine_Diagrams`), `.pkgmeta` packaging, and strict `enUS`/`ptBR` localization parity.
+Runs 660+ offline unit and protocol simulation tests covering Core-only operation, pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Sworn Enemy feuds & 2-hop Allied relation discovery, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, `FamilyLineAPI` v3 lifecycle & v1→v2 DB migration, isolated satellite extension suites (`FamilyLine_HeadHunter`, `FamilyLine_QuestSync`, `FamilyLine_Diagrams`), `.pkgmeta` packaging, and strict `enUS`/`ptBR` localization parity.
 
 See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the complete architecture and roadmap.
 

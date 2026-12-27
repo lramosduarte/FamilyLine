@@ -58,8 +58,8 @@ FamilyLine uses a **two-level enablement model**:
 All extensions MUST check `if not FamilyLineAPI or (FamilyLineAPI.API_VERSION or 1) < 2 then return end` (or gracefully feature-detect v1 methods) before registering.
 
 ### 4.1 Versioning & Lifecycle
-- `FamilyLineAPI.API_VERSION` (`2` in v0.4.0; `1` in v0.3.x)
-- `FamilyLineAPI.CORE_VERSION` (string, e.g., `"0.4.0"`)
+- **Versioning:** `FamilyLineAPI.API_VERSION` (`3` in v0.5.0; `2` in v0.4.x; `1` in v0.3.x — strictly additive & backward-compatible)
+- `FamilyLineAPI.CORE_VERSION` (string, e.g., `"0.5.0"`)
 - `FamilyLineAPI.RegisterExtension(extId, manifest)`
   - `manifest = { name, version, description, category, defaultEnabled, optionalDeps, onEnable, onDisable }`
   - `category`: `"integration" | "ui" | "social" | "locale" | "utility"`
@@ -84,7 +84,7 @@ All extensions MUST check `if not FamilyLineAPI or (FamilyLineAPI.API_VERSION or
 ### 4.4 Read-Only Core Query & Platform Facade
 Extensions MUST use these instead of reaching into Core internals (`ns.*` is private to `FamilyLine`):
 - **Platform:** `GetPlayerIdentity()`, `CompactName(name)`, `NormalizeSurnameKey(s)`, `SameCharacter(a, b)`, `GetServerTime()`, `InCombatLockdown()`, `After(delay, fn)`, `GetActiveQuests()`, `IsQuestCompleted(qid)`, `Log(level, extId, msg)`, `Print(msg)`, `Warn(msg)`.
-- **Houses:** `GetMyHouse()`, `GetHouse(houseId)`, `GetVerifiedHouseMembers(houseId)`, `GetOnlineHouseMembers(houseId)`, `IsVerifiedMember(houseId, fullName)`, `GetHouseDiplomacy(targetHouseId)`, `GetAllHouses()`.
+- **Houses & Feuds:** `GetMyHouse()`, `GetHouse(houseId)`, `GetVerifiedHouseMembers(houseId)`, `GetOnlineHouseMembers(houseId)`, `IsVerifiedMember(houseId, fullName)`, `IsHouseLeader(houseId)`, `GetHouseDiplomacy(targetHouseId)`, `SetHouseDiplomacy(targetHouseId, status)` *(leader-guarded)*, `GetEnemyFeud(surname, houseId)`, `GetHouseEnemyFeuds(houseId)`, `SetEnemyFeud(surname, status)` *(leader-guarded)*, `GetAlliedRelationsForTarget(targetKeyOrSurname, opts)`, `GetAllHouses()`.
 - **Reputation:** `GetEnemyLedger(surname)`, `ListEnemyFamilies()`, `GetSameFactionSummary(targetKey)`, `InvalidateReputationIndex()`.
 - **Navigation:** `OpenDossierForSurname(surname, isEnemy)`, `OpenDossierForHouse(houseId)`, `OpenDossierForPlayer(fullName)`.
 
@@ -114,7 +114,7 @@ Every UI slot accepts an optional `extId` (required for extensions so runtime en
 
 ### 4.9 Event Bus
 - `FamilyLineAPI.RegisterCallback(event, fn)` / `UnregisterCallback(event, fn)`
-- Standard events: `ADDON_INITIALIZED`, `PLAYER_READY`, `HOUSE_UPDATED`, `MEMBER_VERIFIED`, `MEMBER_ONLINE`, `DIPLOMACY_UPDATED`, `PVP_EVENT_RECORDED`, `REPUTATION_UPDATED`, `PEER_SYNCED`, `LOCALE_CHANGED`, `SETTINGS_CHANGED`, `EXTENSION_REGISTERED`, `EXTENSION_TOGGLED`.
+- Standard events: `ADDON_INITIALIZED`, `PLAYER_READY`, `HOUSE_UPDATED`, `MEMBER_VERIFIED`, `MEMBER_ONLINE`, `DIPLOMACY_UPDATED`, `FEUD_UPDATED`, `PVP_EVENT_RECORDED`, `REPUTATION_UPDATED`, `PEER_SYNCED`, `LOCALE_CHANGED`, `SETTINGS_CHANGED`, `EXTENSION_REGISTERED`, `EXTENSION_TOGGLED`.
 
 ---
 

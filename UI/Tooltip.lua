@@ -45,7 +45,31 @@ function Tooltip.BuildLines(ident)
             ColorText(tier.color, tier.label),
             wantedBadge
         )
+        local myFeud = ns.House and ns.House.GetEnemyFeud and ns.House.GetEnemyFeud(ident.surname)
+        if myFeud == ns.House.FEUD.SWORN_ENEMY then
+            header = header .. " " .. ColorText("ffff2222", ns.L.TIP_SWORN_ENEMY)
+        end
         lines[#lines + 1] = { left = header, r = 0.9, g = 0.9, b = 0.9 }
+
+        if ns.House and ns.House.GetAlliedRelationsForTarget then
+            local alliedRels = ns.House.GetAlliedRelationsForTarget(ident.surname, { isEnemy = true })
+            local swornAllies = {}
+            for i = 1, #alliedRels do
+                if alliedRels[i].isSwornEnemy then
+                    swornAllies[#swornAllies + 1] = alliedRels[i].allyDisplayName
+                end
+            end
+            if #swornAllies > 0 then
+                local names = table.concat(swornAllies, ", ", 1, math.min(2, #swornAllies))
+                if #swornAllies > 2 then
+                    names = names .. string.format(" (+%d)", #swornAllies - 2)
+                end
+                lines[#lines + 1] = {
+                    left = string.format(ns.L.TIP_ALLY_SWORN_ENEMY_FMT, names),
+                    r = 1.0, g = 0.42, b = 0.35,
+                }
+            end
+        end
 
         local wkKills = (ledger and ledger.weekly and ledger.weekly.killsAgainstFaction) or 0
         if wkKills > 0 then

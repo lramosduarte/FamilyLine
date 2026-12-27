@@ -51,6 +51,10 @@ function Dossier.BuildViewModel(ctx)
         vm.weekly = ledger and ledger.weekly or { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
         vm.monthly = ledger and ledger.monthly or { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
         vm.allTime = ledger and ledger.allTime or { killsAgainstFaction = 0, killsAgainstMyHouse = 0, deathsToFaction = 0, deathsToMyHouse = 0 }
+        vm.myFeud = (ns.House and ns.House.GetEnemyFeud) and ns.House.GetEnemyFeud(ctx.surname) or "NONE"
+        vm.alliedRelations = (ns.House and ns.House.GetAlliedRelationsForTarget)
+            and ns.House.GetAlliedRelationsForTarget(ctx.surname, { isEnemy = true })
+            or {}
 
         for _, m in pairs((ledger and ledger.members) or {}) do
             vm.members[#vm.members + 1] = {
@@ -266,6 +270,22 @@ function Dossier.Refresh()
     if vm.diplomacy and vm.diplomacy ~= "NEUTRAL" then
         sub = sub .. string.format(L.DOSSIER_DIPLO_FMT, vm.diplomacy)
     end
+    if vm.isEnemy then
+        if vm.myFeud == "SWORN_ENEMY" then
+            sub = sub .. " | |cffff3333" .. L.DOSSIER_SWORN_ENEMY .. "|r"
+        end
+        if vm.alliedRelations and #vm.alliedRelations > 0 then
+            local swornNames = {}
+            for i = 1, #vm.alliedRelations do
+                if vm.alliedRelations[i].isSwornEnemy then
+                    swornNames[#swornNames + 1] = vm.alliedRelations[i].allyDisplayName
+                end
+            end
+            if #swornNames > 0 then
+                sub = sub .. " | " .. string.format(L.DOSSIER_ALLY_SWORN_FMT, swornNames[1])
+            end
+        end
+    end
     f.subText:SetText(sub)
 
     local metaParts = { vm.fullName }
@@ -365,10 +385,25 @@ function Dossier.Refresh()
             ns.Reputation.TagEnemyFamily(vm.surname, "KoS")
             Dossier.Refresh()
         end)
-        BindAction(f.btn4, L.DOSSIER_BTN_TAG_PEACEFUL, function()
-            ns.Reputation.TagEnemyFamily(vm.surname, "Peaceful")
-            Dossier.Refresh()
-        end)
+        local myHouse = ns.House and ns.House.GetMyHouse and ns.House.GetMyHouse()
+        if myHouse and ns.House.IsLeader(myHouse) then
+            local isSworn = (vm.myFeud == ns.House.FEUD.SWORN_ENEMY)
+            BindAction(f.btn4, isSworn and L.DOSSIER_BTN_CLEAR_FEUD or L.DOSSIER_BTN_SWORN_ENEMY, function()
+                local nextSt = isSworn and ns.House.FEUD.NONE or ns.House.FEUD.SWORN_ENEMY
+                local ok, res = ns.House.SetEnemyFeud(vm.surname, nextSt)
+                if ok then
+                    ns.Print(string.format(L.HOUSE_FEUD_SET, vm.surname, res))
+                else
+                    ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+                end
+                Dossier.Refresh()
+            end)
+        else
+            BindAction(f.btn4, L.DOSSIER_BTN_TAG_PEACEFUL, function()
+                ns.Reputation.TagEnemyFamily(vm.surname, "Peaceful")
+                Dossier.Refresh()
+            end)
+        end
     else
         local tKey = vm.targetKey
         if tKey then

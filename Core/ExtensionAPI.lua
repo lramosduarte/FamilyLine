@@ -3,7 +3,7 @@ local _, ns = ...
 local Ext = {}
 ns.Ext = Ext
 
-Ext.API_VERSION = 2
+Ext.API_VERSION = 3
 
 local extensions = {}            -- [extId] = manifest + runtime state
 local extensionOrder = {}        -- ordered array of extIds
@@ -717,6 +717,49 @@ function Ext.GetHouseDiplomacy(targetHouseId)
     return "NEUTRAL"
 end
 
+function Ext.IsHouseLeader(houseId)
+    local house = houseId and Ext.GetHouse(houseId) or Ext.GetMyHouse()
+    if not house or not ns.House or not ns.House.IsLeader then
+        return false
+    end
+    return ns.House.IsLeader(house)
+end
+
+function Ext.SetHouseDiplomacy(targetHouseId, status)
+    if ns.House and ns.House.SetDiplomacy then
+        return ns.House.SetDiplomacy(targetHouseId, status)
+    end
+    return false, "HOUSE_NOT_READY"
+end
+
+function Ext.SetEnemyFeud(surname, status)
+    if ns.House and ns.House.SetEnemyFeud then
+        return ns.House.SetEnemyFeud(surname, status)
+    end
+    return false, "HOUSE_NOT_READY"
+end
+
+function Ext.GetEnemyFeud(surname, optionalHouseId)
+    if ns.House and ns.House.GetEnemyFeud then
+        return ns.House.GetEnemyFeud(surname, optionalHouseId)
+    end
+    return "NONE"
+end
+
+function Ext.GetHouseEnemyFeuds(optionalHouseId)
+    if ns.House and ns.House.GetEnemyFeuds then
+        return ns.House.GetEnemyFeuds(optionalHouseId)
+    end
+    return {}
+end
+
+function Ext.GetAlliedRelationsForTarget(targetKeyOrSurname, opts)
+    if ns.House and ns.House.GetAlliedRelationsForTarget then
+        return ns.House.GetAlliedRelationsForTarget(targetKeyOrSurname, opts)
+    end
+    return {}
+end
+
 function Ext.GetCharacterVerificationState(fullName, optionalHouseId)
     if ns.House and ns.House.GetCharacterVerificationState then
         return ns.House.GetCharacterVerificationState(fullName, optionalHouseId)
@@ -850,7 +893,13 @@ FamilyLineAPI = {
     GetVerifiedHouseMembers = Ext.GetVerifiedHouseMembers,
     GetOnlineHouseMembers = Ext.GetOnlineHouseMembers,
     IsVerifiedMember = Ext.IsVerifiedMember,
+    IsHouseLeader = Ext.IsHouseLeader,
     GetHouseDiplomacy = Ext.GetHouseDiplomacy,
+    SetHouseDiplomacy = Ext.SetHouseDiplomacy,
+    SetEnemyFeud = Ext.SetEnemyFeud,
+    GetEnemyFeud = Ext.GetEnemyFeud,
+    GetHouseEnemyFeuds = Ext.GetHouseEnemyFeuds,
+    GetAlliedRelationsForTarget = Ext.GetAlliedRelationsForTarget,
     GetCharacterVerificationState = Ext.GetCharacterVerificationState,
     GetEnemyLedger = Ext.GetEnemyLedger,
     ListEnemyFamilies = Ext.ListEnemyFamilies,

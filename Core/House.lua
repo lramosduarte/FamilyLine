@@ -26,6 +26,13 @@ House.DIPLOMACY = {
     RIVAL = "RIVAL",
 }
 
+House.FEUD = {
+    NONE = "NONE",
+    SWORN_ENEMY = "SWORN_ENEMY",
+}
+
+House.ENEMY_DIPLO_PREFIX = "enemy:"
+
 House.STATE = {
     VERIFIED = "VERIFIED",
     DENIED = "DENIED",
@@ -786,7 +793,7 @@ function House.JoinFromAcceptedManifest(houseId, channelPassword)
 end
 
 -- ============================================================
--- House Diplomacy (Same Faction)
+-- House Diplomacy (Same Faction) & Sworn Enemy Feuds (Opposite Faction)
 -- ============================================================
 function House.SetDiplomacy(targetHouseId, status, actorFullName)
     local house = House.GetMyHouse()
@@ -794,7 +801,8 @@ function House.SetDiplomacy(targetHouseId, status, actorFullName)
     if not House.IsLeader(house, actorFullName) then
         return false, "LEADER_ONLY"
     end
-    if not targetHouseId or targetHouseId == "" or targetHouseId == house.houseId then
+    if not targetHouseId or targetHouseId == "" or targetHouseId == house.houseId
+        or tostring(targetHouseId):sub(1, #House.ENEMY_DIPLO_PREFIX) == House.ENEMY_DIPLO_PREFIX then
         return false, "INVALID_TARGET_HOUSE"
     end
     if status ~= House.DIPLOMACY.ALLIED and status ~= House.DIPLOMACY.NEUTRAL and status ~= House.DIPLOMACY.RIVAL then
@@ -808,6 +816,7 @@ function House.SetDiplomacy(targetHouseId, status, actorFullName)
     end
     local actor = GetActorIdentity(actorFullName)
     BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("DIPLOMACY_UPDATED", targetHouseId, status)
     ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
     return true
 end
@@ -817,7 +826,186 @@ function House.GetDiplomacy(targetHouseId)
     if not house or not targetHouseId then
         return House.DIPLOMACY.NEUTRAL
     end
-    return (house.diplomacy and house.diplomacy[targetHouseId]) or House.DIPLOMACY.NEUTRAL
+    if tostring(targetHouseId):sub(1, #House.ENEMY_DIPLO_PREFIX) == House.ENEMY_DIPLO_PREFIX then
+        return House.DIPLOMACY.NEUTRAL
+    end
+    local st = house.diplomacy and house.diplomacy[targetHouseId]
+    if st == House.DIPLOMACY.ALLIED or st == House.DIPLOMACY.RIVAL then
+        return st
+    end
+    return House.DIPLOMACY.NEUTRAL
+end
+
+function House.SetEnemyFeud(surname, status, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    local surnameKey = ns.Api.NormalizeSurnameKey(surname)
+    if not surnameKey then
+        return false, "INVALID_SURNAME"
+    end
+    local st = (status and tostring(status):upper()) or House.FEUD.SWORN_ENEMY
+    if st == "CLEAR" or st == "NEUTRAL" then
+        st = House.FEUD.NONE
+    elseif st == "SWORN" or st == "NEMESIS" then
+        st = House.FEUD.SWORN_ENEMY
+    end
+    if st ~= House.FEUD.NONE and st ~= House.FEUD.SWORN_ENEMY then
+        return false, "INVALID_FEUD_STATUS"
+    end
+
+    house.diplomacy = house.diplomacy or {}
+    local key = House.ENEMY_DIPLO_PREFIX .. surnameKey
+    if st == House.FEUD.NONE then
+        house.diplomacy[key] = nil
+    else
+        house.diplomacy[key] = House.FEUD.SWORN_ENEMY
+    end
+
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("FEUD_UPDATED", surnameKey, st, house.houseId)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    ns.RecordLog("HOUSE", string.format("Feud with '%s' set to %s", surnameKey, st))
+    return true, st
+end
+
+function House.GetEnemyFeud(surname, optionalHouseId)
+    local house = optionalHouseId and House.GetHouse(optionalHouseId) or House.GetMyHouse()
+    local surnameKey = ns.Api.NormalizeSurnameKey(surname)
+    if not house or not surnameKey or not house.diplomacy then
+        return House.FEUD.NONE
+    end
+    local val = house.diplomacy[House.ENEMY_DIPLO_PREFIX .. surnameKey]
+    if val == House.FEUD.SWORN_ENEMY then
+        return House.FEUD.SWORN_ENEMY
+    end
+    return House.FEUD.NONE
+end
+
+function House.GetEnemyFeuds(optionalHouseId)
+    local house = optionalHouseId and House.GetHouse(optionalHouseId) or House.GetMyHouse()
+    local list = {}
+    if not house or not house.diplomacy then return list end
+    local pfxLen = #House.ENEMY_DIPLO_PREFIX
+    for k, v in pairs(house.diplomacy) do
+        if type(k) == "string" and k:sub(1, pfxLen) == House.ENEMY_DIPLO_PREFIX and v == House.FEUD.SWORN_ENEMY then
+            local sk = k:sub(pfxLen + 1)
+            if sk ~= "" then
+                list[#list + 1] = { surnameKey = sk, status = v }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.surnameKey < b.surnameKey end)
+    return list
+end
+
+-- 2-Hop Allied Relation Discovery:
+-- For an opposite-faction surname (isEnemy=true), checks which Allied Houses declared them SWORN_ENEMY
+-- or suffered PvP kills from them in recent events.
+-- For a same-faction House (isEnemy=false / houseId), checks which Allied Houses marked them RIVAL or ALLIED.
+function House.GetAlliedRelationsForTarget(targetKeyOrSurname, opts)
+    opts = opts or {}
+    local myHouse = opts.houseId and House.GetHouse(opts.houseId) or House.GetMyHouse()
+    if not myHouse or not myHouse.diplomacy then return {} end
+
+    local db = ns.DB.GetAccountDB()
+    local isEnemy = (opts.isEnemy ~= false)
+    local includeRivals = opts.includeRivals == true
+    local targetHouseId = opts.targetHouseId
+    local surnameKey = nil
+    if isEnemy then
+        surnameKey = ns.Api.NormalizeSurnameKey(targetKeyOrSurname)
+        if not surnameKey then return {} end
+    else
+        targetHouseId = targetHouseId or targetKeyOrSurname
+        if not targetHouseId or targetHouseId == "" then return {} end
+    end
+
+    -- Collect Allied (and optionally Rival) Houses from myHouse.diplomacy
+    local bridgeHouses = {}
+    local pfxLen = #House.ENEMY_DIPLO_PREFIX
+    for hid, status in pairs(myHouse.diplomacy) do
+        if type(hid) == "string" and hid:sub(1, pfxLen) ~= House.ENEMY_DIPLO_PREFIX then
+            if status == House.DIPLOMACY.ALLIED or (includeRivals and status == House.DIPLOMACY.RIVAL) then
+                local h = db.houses[hid]
+                if h and hid ~= targetHouseId then
+                    bridgeHouses[#bridgeHouses + 1] = { house = h, status = status }
+                end
+            end
+        end
+    end
+
+    if #bridgeHouses == 0 then return {} end
+
+    -- For enemy targets, pre-count recent PvP kills by surnameKey against each bridge House's verified members
+    local killsByAllyHouse = {}
+    if isEnemy then
+        for _, ev in pairs(db.events or {}) do
+            if ev and ev.kind == "PVP_KILL_BY_ENEMY" then
+                local evSk = ev.surnameKey or ns.Api.NormalizeSurnameKey(ev.surname)
+                if evSk == surnameKey then
+                    local victimKey = ns.Api.CompactName(ev.victim or ev.reporter or "")
+                    if victimKey then
+                        for i = 1, #bridgeHouses do
+                            local bh = bridgeHouses[i].house
+                            if bh.members and bh.members[victimKey] then
+                                killsByAllyHouse[bh.houseId] = (killsByAllyHouse[bh.houseId] or 0) + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local results = {}
+    for i = 1, #bridgeHouses do
+        local bh = bridgeHouses[i].house
+        local allyStatus = bridgeHouses[i].status
+        if isEnemy then
+            local feud = House.GetEnemyFeud(surnameKey, bh.houseId)
+            local kills = killsByAllyHouse[bh.houseId] or 0
+            if feud == House.FEUD.SWORN_ENEMY or kills > 0 then
+                results[#results + 1] = {
+                    allyHouseId = bh.houseId,
+                    allyDisplayName = bh.displayName or bh.houseId,
+                    allySurname = bh.surname,
+                    allyStatus = allyStatus,
+                    targetRelation = (feud == House.FEUD.SWORN_ENEMY) and House.FEUD.SWORN_ENEMY or "ATTACKED_ALLY",
+                    isSwornEnemy = (feud == House.FEUD.SWORN_ENEMY),
+                    killsAgainstAlly = kills,
+                }
+            end
+        else
+            local rel = bh.diplomacy and bh.diplomacy[targetHouseId]
+            if rel == House.DIPLOMACY.RIVAL or rel == House.DIPLOMACY.ALLIED then
+                results[#results + 1] = {
+                    allyHouseId = bh.houseId,
+                    allyDisplayName = bh.displayName or bh.houseId,
+                    allySurname = bh.surname,
+                    allyStatus = allyStatus,
+                    targetRelation = rel,
+                    isSwornEnemy = false,
+                    killsAgainstAlly = 0,
+                }
+            end
+        end
+    end
+
+    local relRank = { SWORN_ENEMY = 1, ATTACKED_ALLY = 2, RIVAL = 3, ALLIED = 4 }
+    table.sort(results, function(a, b)
+        local ra = relRank[a.targetRelation] or 9
+        local rb = relRank[b.targetRelation] or 9
+        if ra ~= rb then return ra < rb end
+        if a.killsAgainstAlly ~= b.killsAgainstAlly then
+            return a.killsAgainstAlly > b.killsAgainstAlly
+        end
+        return tostring(a.allyDisplayName) < tostring(b.allyDisplayName)
+    end)
+    return results
 end
 
 -- ============================================================

@@ -9,6 +9,8 @@ local Diagrams = {}
 extNs.DiagramsTab = Diagrams
 
 local activeMode = "tree" -- "tree" | "diplomacy"
+local activeFilter = "ALL" -- "ALL" | "ALLIES" | "ENEMIES" | "FEUDS"
+local activeSearch = ""
 local activePanel = nil
 local isDirty = false
 local callbacksRegistered = false
@@ -23,9 +25,26 @@ FamilyLineAPI.RegisterExtensionStrings(EXT_ID, "enUS", {
     DIAG_HUB_NO_HOUSE = "No House",
     DIAG_SUB_ALLIED = "Allied House",
     DIAG_SUB_RIVAL = "Rival House",
+    DIAG_SUB_NEUTRAL = "Neutral House",
     DIAG_BTN_TREE = "Family Tree",
     DIAG_BTN_DIPLOMACY = "Diplomacy & Feuds",
     DIAG_BTN_REFRESH = "Refresh",
+    DIAG_FILTER_ALL = "All",
+    DIAG_FILTER_ALLIES = "Allies",
+    DIAG_FILTER_ENEMIES = "Enemies",
+    DIAG_FILTER_FEUDS = "Feuds",
+    DIAG_SEARCH_LBL = "Search:",
+    DIAG_BTN_MARK_SWORN = "Sworn Enemy",
+    DIAG_BTN_CLEAR_FEUD = "Clear Feud",
+    DIAG_TIP_MY_SWORN = "Sworn Enemy of your House",
+    DIAG_TIP_ALLY_SWORN = "Sworn Enemy of Allied: %s",
+    DIAG_TIP_ALLY_KILLS = "Killed %d member(s) of Allied: %s",
+    DIAG_ALLY_FEUD_COUNT = "Sworn Enemy of %d Ally(s)",
+    DIAG_NO_DIRECT_RECORD = "No direct PvP record yet",
+    DIAG_BRIDGE_SWORN = "SWORN ENEMY",
+    DIAG_BRIDGE_KILLS = "Attacked (%d kills)",
+    DIAG_BRIDGE_RIVAL = "RIVAL",
+    DIAG_BRIDGE_ALLIED = "ALLIED",
     DIAG_LEGEND_TREE = "Gold: Patriarch | Green: Elder | Blue: Member | Click card for Dossier",
     DIAG_LEGEND_DIPLOMACY = "Left: Allied & Rival Houses | Right: Enemy Families (line width = kills)",
     DIAG_TOOLTIP_ALTS = "Alts: %s",
@@ -47,6 +66,36 @@ end
 
 Diagrams.BuildFamilyTreeLayout = LayoutEngine.BuildFamilyTreeLayout
 Diagrams.BuildDiplomacyGraphLayout = LayoutEngine.BuildDiplomacyGraphLayout
+Diagrams.BuildFocusedRelationshipLayout = LayoutEngine.BuildFocusedRelationshipLayout
+
+function Diagrams.SetFilter(filter)
+    local f = type(filter) == "string" and filter:upper() or nil
+    if f ~= "ALL" and f ~= "ALLIES" and f ~= "ENEMIES" and f ~= "FEUDS" then return end
+    activeFilter = f
+    local db = FamilyLineAPI.GetExtensionCharDB(EXT_ID)
+    if db then
+        db.lastFilter = f
+    end
+end
+
+function Diagrams.GetFilter()
+    local db = FamilyLineAPI.GetExtensionCharDB(EXT_ID)
+    if db and db.lastFilter then
+        local f = type(db.lastFilter) == "string" and db.lastFilter:upper() or nil
+        if f == "ALL" or f == "ALLIES" or f == "ENEMIES" or f == "FEUDS" then
+            activeFilter = f
+        end
+    end
+    return activeFilter
+end
+
+function Diagrams.SetSearch(query)
+    activeSearch = (type(query) == "string" and query:match("^%s*(.-)%s*$")) or ""
+end
+
+function Diagrams.GetSearch()
+    return activeSearch
+end
 
 function Diagrams.SetMode(mode)
     local m = NormalizeMode(mode)
@@ -167,6 +216,72 @@ function Diagrams.RenderInto(panel)
         panel.legendText:SetPoint("RIGHT", panel, "RIGHT", -12, 0)
         panel.legendText:SetJustifyH("RIGHT")
 
+        -- Diplomacy sub-toolbar (Filters + Live 2-Hop Spotlight Search + Quick Mark Action)
+        local dipBar = CreateFrame("Frame", nil, panel)
+        dipBar:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -34)
+        dipBar:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -34)
+        dipBar:SetHeight(24)
+        panel.dipBar = dipBar
+
+        local filterDefs = {
+            { id = "ALL",     key = "DIAG_FILTER_ALL",     fb = "All",     w = 46 },
+            { id = "ALLIES",  key = "DIAG_FILTER_ALLIES",  fb = "Allies",  w = 56 },
+            { id = "ENEMIES", key = "DIAG_FILTER_ENEMIES", fb = "Enemies", w = 64 },
+            { id = "FEUDS",   key = "DIAG_FILTER_FEUDS",   fb = "Feuds",   w = 54 },
+        }
+        panel.filterBtns = {}
+        local fx = 0
+        for i = 1, #filterDefs do
+            local fd = filterDefs[i]
+            local fb = CreateFrame("Button", nil, dipBar, "UIPanelButtonTemplate")
+            fb:SetSize(fd.w, 20)
+            fb:SetPoint("LEFT", dipBar, "LEFT", fx, 0)
+            fb:SetText(Str(fd.key, fd.fb))
+            fb:SetScript("OnClick", function()
+                Diagrams.SetFilter(fd.id)
+                Diagrams.SetSearch("")
+                if panel.searchBox and panel.searchBox.SetText then panel.searchBox:SetText("") end
+                Diagrams.RenderInto(panel)
+            end)
+            panel.filterBtns[fd.id] = { btn = fb, def = fd }
+            fx = fx + fd.w + 4
+        end
+
+        local sLbl = dipBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        sLbl:SetPoint("LEFT", dipBar, "LEFT", fx + 6, 0)
+        sLbl:SetText(Str("DIAG_SEARCH_LBL", "Search:"))
+        panel.searchLbl = sLbl
+
+        local sBox = CreateFrame("EditBox", nil, dipBar, "InputBoxTemplate")
+        sBox:SetSize(134, 20)
+        sBox:SetPoint("LEFT", sLbl, "RIGHT", 8, 0)
+        sBox:SetAutoFocus(false)
+        if sBox.SetFontObject then sBox:SetFontObject("ChatFontNormal") end
+        if sBox.SetTextColor then sBox:SetTextColor(1, 1, 1, 1) end
+        sBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        sBox:SetScript("OnTextChanged", function(self)
+            Diagrams.SetSearch(self:GetText() or "")
+            Diagrams.RenderInto(panel)
+        end)
+        panel.searchBox = sBox
+
+        local clearBtn = CreateFrame("Button", nil, dipBar, "UIPanelButtonTemplate")
+        clearBtn:SetSize(22, 20)
+        clearBtn:SetPoint("LEFT", sBox, "RIGHT", 4, 0)
+        clearBtn:SetText("X")
+        clearBtn:SetScript("OnClick", function()
+            Diagrams.SetSearch("")
+            if sBox.SetText then sBox:SetText("") end
+            Diagrams.RenderInto(panel)
+        end)
+        panel.clearSearchBtn = clearBtn
+
+        local quickActBtn = CreateFrame("Button", nil, dipBar, "UIPanelButtonTemplate")
+        quickActBtn:SetSize(112, 20)
+        quickActBtn:SetPoint("RIGHT", dipBar, "RIGHT", 0, 0)
+        quickActBtn:Hide()
+        panel.quickActBtn = quickActBtn
+
         local okC, canvas = pcall(CreateFrame, "Frame", nil, panel, "BackdropTemplate")
         if not okC or not canvas then
             canvas = CreateFrame("Frame", nil, panel)
@@ -205,8 +320,28 @@ function Diagrams.RenderInto(panel)
 
     if mode == "tree" then
         panel.legendText:SetText(Str("DIAG_LEGEND_TREE", "Gold: Patriarch | Green: Elder | Blue: Member | Click card for Dossier"))
+        if panel.dipBar then panel.dipBar:Hide() end
+        if panel.canvas and panel.canvas.ClearAllPoints then
+            panel.canvas:ClearAllPoints()
+            panel.canvas:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -36)
+            panel.canvas:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -12, 10)
+        end
     else
         panel.legendText:SetText(Str("DIAG_LEGEND_DIPLOMACY", "Left: Allied & Rival Houses | Right: Enemy Families (line width = kills)"))
+        if panel.dipBar then panel.dipBar:Show() end
+        local curFilter = Diagrams.GetFilter()
+        for fId, entry in pairs(panel.filterBtns or {}) do
+            entry.btn:SetText(Str(entry.def.key, entry.def.fb))
+            if entry.btn.SetEnabled then
+                entry.btn:SetEnabled(activeSearch ~= "" or curFilter ~= fId)
+            end
+        end
+        if panel.searchLbl then panel.searchLbl:SetText(Str("DIAG_SEARCH_LBL", "Search:")) end
+        if panel.canvas and panel.canvas.ClearAllPoints then
+            panel.canvas:ClearAllPoints()
+            panel.canvas:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -62)
+            panel.canvas:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -12, 10)
+        end
     end
 
     -- Hide pooled widgets before redrawing
@@ -216,12 +351,49 @@ function Diagrams.RenderInto(panel)
     local W = (panel.canvas.GetWidth and panel.canvas:GetWidth()) or 0
     local H = (panel.canvas.GetHeight and panel.canvas:GetHeight()) or 0
     if W < 200 then W = 620 end
-    if H < 150 then H = 340 end
+    if H < 150 then H = (mode == "diplomacy") and 314 or 340 end
 
     local house = FamilyLineAPI.GetMyHouse()
-    local layout = (mode == "tree")
-        and Diagrams.BuildFamilyTreeLayout(house, W, H)
-        or Diagrams.BuildDiplomacyGraphLayout(house, W, H)
+    local layout
+    if mode == "tree" then
+        layout = Diagrams.BuildFamilyTreeLayout(house, W, H)
+    elseif activeSearch ~= "" then
+        layout = Diagrams.BuildFocusedRelationshipLayout(house, activeSearch, W, H)
+    else
+        layout = Diagrams.BuildDiplomacyGraphLayout(house, W, H, { filter = Diagrams.GetFilter() })
+    end
+
+    -- Configure leader Quick Action button when focused on a searched target
+    if panel.quickActBtn then
+        local ft = layout and layout.focusTarget
+        local isLeader = house and FamilyLineAPI.IsHouseLeader and FamilyLineAPI.IsHouseLeader(house.houseId)
+        if mode == "diplomacy" and ft and isLeader then
+            if ft.kind == "ENEMY" and FamilyLineAPI.SetEnemyFeud then
+                local nextSt = ft.isSwornEnemy and "NONE" or "SWORN_ENEMY"
+                panel.quickActBtn:SetText(ft.isSwornEnemy
+                    and Str("DIAG_BTN_CLEAR_FEUD", "Clear Feud")
+                    or Str("DIAG_BTN_MARK_SWORN", "Sworn Enemy"))
+                panel.quickActBtn:SetScript("OnClick", function()
+                    FamilyLineAPI.SetEnemyFeud(ft.surname, nextSt)
+                    Diagrams.RenderInto(panel)
+                end)
+                panel.quickActBtn:Show()
+            elseif ft.kind == "HOUSE" and FamilyLineAPI.SetHouseDiplomacy then
+                local nextDip = (ft.myDiplomacy == "ALLIED") and "RIVAL"
+                    or ((ft.myDiplomacy == "RIVAL") and "NEUTRAL" or "ALLIED")
+                panel.quickActBtn:SetText("Set " .. nextDip)
+                panel.quickActBtn:SetScript("OnClick", function()
+                    FamilyLineAPI.SetHouseDiplomacy(ft.houseId, nextDip)
+                    Diagrams.RenderInto(panel)
+                end)
+                panel.quickActBtn:Show()
+            else
+                panel.quickActBtn:Hide()
+            end
+        else
+            panel.quickActBtn:Hide()
+        end
+    end
 
     isDirty = false
 
@@ -256,6 +428,11 @@ function Diagrams.RenderInto(panel)
                     sub = sub .. " (" .. n.relatedTo .. ")"
                 end
                 GameTooltip:AddLine(sub, 0.85, 0.9, 1)
+            end
+            if n.extraTooltipLines and #n.extraTooltipLines > 0 then
+                for j = 1, #n.extraTooltipLines do
+                    GameTooltip:AddLine(n.extraTooltipLines[j], 1.0, 0.45, 0.35, true)
+                end
             end
             if n.alts and #n.alts > 0 then
                 GameTooltip:AddLine(string.format(Str("DIAG_TOOLTIP_ALTS", "Alts: %s"), table.concat(n.alts, ", ")), 0.65, 0.85, 0.65, true)
@@ -311,6 +488,7 @@ end
 local WATCHED_EVENTS = {
     "HOUSE_UPDATED",
     "DIPLOMACY_UPDATED",
+    "FEUD_UPDATED",
     "REPUTATION_UPDATED",
     "LOCALE_CHANGED",
 }

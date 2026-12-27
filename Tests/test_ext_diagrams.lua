@@ -226,7 +226,127 @@ return function(ctx)
     FamilyLineAPI.GetEnemyLedger = origGetLedger
     if not okDip then error(dipErr) end
 
-    -- 6. SetMode / GetMode persistence in ExtensionCharDB
+    -- 6. Diplomacy Filters (ALLIES including Neutral, FEUDS) & 2-Hop Spotlight Search ("Enemy of My Ally")
+    do
+        local origGetAllHouses = FamilyLineAPI.GetAllHouses
+        local origGetDip = FamilyLineAPI.GetHouseDiplomacy
+        local origListEnemies = FamilyLineAPI.ListEnemyFamilies
+        local origGetLedger = FamilyLineAPI.GetEnemyLedger
+        local origGetFeuds = FamilyLineAPI.GetHouseEnemyFeuds
+        local origGetFeud = FamilyLineAPI.GetEnemyFeud
+        local origGetAlliedRels = FamilyLineAPI.GetAlliedRelationsForTarget
+
+        local dipHouse = {
+            houseId = "Bodock#100",
+            displayName = "House Bodock",
+            surname = "Bodock",
+            diplomacy = {
+                ["Silva#200"] = "ALLIED",
+                ["enemy:frost"] = "SWORN_ENEMY",
+            },
+        }
+        FamilyLineAPI.GetAllHouses = function()
+            return {
+                ["Bodock#100"] = dipHouse,
+                ["Silva#200"] = { houseId = "Silva#200", displayName = "House Silva", surname = "Silva", diplomacy = { ["enemy:shadow"] = "SWORN_ENEMY", ["Storm#400"] = "RIVAL" } },
+                ["Storm#400"] = { houseId = "Storm#400", displayName = "House Storm", surname = "Storm", diplomacy = {} },
+            }
+        end
+        FamilyLineAPI.GetHouseDiplomacy = function(hid) return dipHouse.diplomacy[hid] or "NEUTRAL" end
+        FamilyLineAPI.ListEnemyFamilies = function()
+            return {
+                { surname = "Frost", surnameKey = "frost", kills = 4, score = 700, tier = { label = "Hostile" } },
+                { surname = "Shadow", surnameKey = "shadow", kills = 2, score = 450, tier = { label = "Opportunistic" } },
+                { surname = "Random", surnameKey = "random", kills = 1, score = 300, tier = { label = "Neutral" } },
+            }
+        end
+        FamilyLineAPI.GetEnemyLedger = function(sur)
+            return { surname = sur, score = 500, tier = { label = "Hostile" }, weekly = { killsAgainstFaction = 2 } }
+        end
+        FamilyLineAPI.GetHouseEnemyFeuds = function(hid)
+            if hid == "Bodock#100" then return { { surnameKey = "frost", status = "SWORN_ENEMY" } } end
+            if hid == "Silva#200" then return { { surnameKey = "shadow", status = "SWORN_ENEMY" } } end
+            return {}
+        end
+        FamilyLineAPI.GetEnemyFeud = function(sur, hid)
+            local k = tostring(sur):lower()
+            if (not hid or hid == "Bodock#100") and k == "frost" then return "SWORN_ENEMY" end
+            if hid == "Silva#200" and k == "shadow" then return "SWORN_ENEMY" end
+            return "NONE"
+        end
+        FamilyLineAPI.GetAlliedRelationsForTarget = function(target, opts)
+            if opts and opts.isEnemy == false and target == "Storm#400" then
+                return {
+                    { allyHouseId = "Silva#200", allyDisplayName = "House Silva", allySurname = "Silva", allyStatus = "ALLIED", targetRelation = "RIVAL", isSwornEnemy = false, killsAgainstAlly = 0 },
+                }
+            end
+            if tostring(target):lower() == "shadow" then
+                return {
+                    { allyHouseId = "Silva#200", allyDisplayName = "House Silva", allySurname = "Silva", allyStatus = "ALLIED", targetRelation = "SWORN_ENEMY", isSwornEnemy = true, killsAgainstAlly = 3 },
+                }
+            end
+            return {}
+        end
+
+        local okF, fErr = pcall(function()
+            -- ALLIES filter shows both Allied House Silva AND Neutral House Storm
+            local alliesLayout = extNs.DiagramsTab.BuildDiplomacyGraphLayout(dipHouse, 620, 340, { filter = "ALLIES" })
+            local hasSilva, hasStorm, hasEnemyInAllies = false, false, false
+            for _, n in ipairs(alliesLayout.nodes) do
+                if n.houseId == "Silva#200" then hasSilva = true end
+                if n.houseId == "Storm#400" and n.kind == "NEUTRAL" then hasStorm = true end
+                if n.kind == "ENEMY" then hasEnemyInAllies = true end
+            end
+            ctx.Assert(hasSilva and hasStorm, "ALLIES filter displays both Allied and known Neutral same-faction Houses")
+            ctx.AssertEq(hasEnemyInAllies, false, "ALLIES filter excludes enemy families")
+
+            -- FEUDS filter shows Frost (my Sworn Enemy) & Shadow (Ally's Sworn Enemy), excluding Random
+            local feudsLayout = extNs.DiagramsTab.BuildDiplomacyGraphLayout(dipHouse, 620, 340, { filter = "FEUDS" })
+            local hasFrost, hasShadow, hasRandom = false, false, false
+            for _, n in ipairs(feudsLayout.nodes) do
+                if n.surnameKey == "frost" and n.isSwornEnemy then hasFrost = true end
+                if n.surnameKey == "shadow" and n.alliedSwornCount == 1 then hasShadow = true end
+                if n.surnameKey == "random" then hasRandom = true end
+            end
+            ctx.Assert(hasFrost and hasShadow, "FEUDS filter includes own Sworn Enemy and Allied Sworn Enemy")
+            ctx.AssertEq(hasRandom, false, "FEUDS filter excludes non-feud hostile families")
+
+            -- 2-Hop Spotlight Search for enemy "Shadow" -> Hub(left) -> House Silva(middle, SWORN ENEMY) -> Shadow(right)
+            local focusEnemy = extNs.DiagramsTab.BuildFocusedRelationshipLayout(dipHouse, "Shadow", 620, 340)
+            ctx.AssertEq(focusEnemy.focused, true, "Search activates 2-hop focused spotlight layout")
+            ctx.Assert(focusEnemy.focusTarget ~= nil and focusEnemy.focusTarget.kind == "ENEMY" and focusEnemy.focusTarget.alliedSwornCount == 1, "Focus target reports 1 Allied House Sworn Enemy")
+            local fById = {}
+            for _, n in ipairs(focusEnemy.nodes) do fById[n.id] = n end
+            ctx.Assert(fById.center_hub ~= nil and fById["bridge:Silva#200"] ~= nil and fById["focus:enemy:shadow"] ~= nil, "3-column spotlight creates Hub, Allied Bridge, and Enemy Target nodes")
+            ctx.Assert(fById.center_hub.x < fById["bridge:Silva#200"].x and fById["bridge:Silva#200"].x < fById["focus:enemy:shadow"].x, "Spotlight columns ordered Left(Hub) < Middle(Ally) < Right(Target)")
+            ctx.Assert(fById["bridge:Silva#200"].y ~= fById.center_hub.y, "Single bridge card offset vertically from direct Hub->Target line")
+
+            -- 2-Hop Spotlight Search for same-faction House "Storm" -> shows House Silva (ALLIED) has Storm as RIVAL
+            local focusHouse = extNs.DiagramsTab.BuildFocusedRelationshipLayout(dipHouse, "Storm", 620, 340)
+            ctx.Assert(focusHouse.focusTarget ~= nil and focusHouse.focusTarget.kind == "HOUSE" and focusHouse.focusTarget.houseId == "Storm#400", "Search matches same-faction House Storm")
+            local foundRivalBridge = false
+            for _, e in ipairs(focusHouse.edges) do
+                if e.from == "bridge:Silva#200" and e.label == "RIVAL" then foundRivalBridge = true end
+            end
+            ctx.Assert(foundRivalBridge, "2-hop spotlight connects Allied House Silva to Rival House Storm")
+
+            -- Filter persistence in ExtensionCharDB
+            extNs.DiagramsTab.SetFilter("FEUDS")
+            ctx.AssertEq(extNs.DiagramsTab.GetFilter(), "FEUDS", "SetFilter persists FEUDS in ExtensionCharDB")
+            extNs.DiagramsTab.SetFilter("ALL")
+        end)
+
+        FamilyLineAPI.GetAllHouses = origGetAllHouses
+        FamilyLineAPI.GetHouseDiplomacy = origGetDip
+        FamilyLineAPI.ListEnemyFamilies = origListEnemies
+        FamilyLineAPI.GetEnemyLedger = origGetLedger
+        FamilyLineAPI.GetHouseEnemyFeuds = origGetFeuds
+        FamilyLineAPI.GetEnemyFeud = origGetFeud
+        FamilyLineAPI.GetAlliedRelationsForTarget = origGetAlliedRels
+        if not okF then error(fErr) end
+    end
+
+    -- 7. SetMode / GetMode persistence in ExtensionCharDB
     extNs.DiagramsTab.SetMode("diplomacy")
     ctx.AssertEq(extNs.DiagramsTab.GetMode(), "diplomacy", "SetMode diplomacy should persist")
     local charDB = FamilyLineAPI.GetExtensionCharDB("diagrams")

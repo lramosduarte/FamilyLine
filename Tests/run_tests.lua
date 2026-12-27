@@ -493,8 +493,8 @@ AssertEq(frost.allTime.deathsToMyHouse, 0, "Non-house death not added to deathsT
 local wkReset = ns.DB.GetWeeklyResetTimestamp(mockClock)
 Assert(wkReset <= mockClock and (mockClock - wkReset) < ns.DB.WEEK_SECONDS, "Weekly reset timestamp is within [now-7d, now]")
 
--- Test E: ExtensionAPI v2 contracts, lifecycle, storage isolation, fault isolation & UI slot ordering
-AssertEq(FamilyLineAPI.API_VERSION, 2, "FamilyLineAPI exports API_VERSION == 2")
+-- Test E: ExtensionAPI v3 contracts, lifecycle, storage isolation, fault isolation & UI slot ordering
+AssertEq(FamilyLineAPI.API_VERSION, 3, "FamilyLineAPI exports API_VERSION == 3")
 local sampleEnableHits, sampleDisableHits = 0, 0
 Assert(FamilyLineAPI.RegisterExtension("sample_ext", {
     name = "Sample Ext",
@@ -1693,6 +1693,57 @@ FamilyLineAPI.SetExtensionEnabled("diagrams", false)
 AssertEq(ledgerF.tabButtons.diagrams._shown, false, "Disabling diagrams hides its LedgerFrame tab live")
 FamilyLineAPI.SetExtensionEnabled("diagrams", true)
 AssertEq(ledgerF.tabButtons.diagrams._shown, true, "Re-enabling diagrams restores its LedgerFrame tab live")
+
+-- ============================================================
+-- 16. v0.5.0 Sworn Enemy Feuds & 2-Hop Allied Relation Discovery Tests
+-- ============================================================
+do
+    -- Declare Frost as SWORN_ENEMY of player's own House (via FamilyLineAPI v3 & slash)
+    local okFeud1, stFeud1 = FamilyLineAPI.SetEnemyFeud("Frost", "SWORN_ENEMY")
+    AssertEq(okFeud1, true, "SetEnemyFeud declares Frost as SWORN_ENEMY")
+    AssertEq(stFeud1, "SWORN_ENEMY", "SetEnemyFeud returns SWORN_ENEMY")
+    AssertEq(FamilyLineAPI.GetEnemyFeud("Frost"), "SWORN_ENEMY", "GetEnemyFeud reads SWORN_ENEMY")
+    AssertEq(ns.House.GetDiplomacy("enemy:frost"), "NEUTRAL", "GetDiplomacy ignores enemy: feud keys cleanly")
+
+    -- Manifest wire serialization preserves enemy:frost feud across P2P sync!
+    local serM = ns.Sync.SerializeHouseManifest(myHouse)
+    local desM = ns.Sync.DeserializeHouseManifest(serM)
+    Assert(desM ~= nil and desM.diplomacy and desM.diplomacy["enemy:frost"] == "SWORN_ENEMY", "House manifest serialization preserves SWORN_ENEMY feuds over FamLn1")
+
+    -- Tooltip shows [SWORN ENEMY] for own House Sworn Enemy
+    local swornTip = ns.Tooltip.BuildLines({ fullName = "Kaelen Frost", firstName = "Kaelen", surname = "Frost", isEnemy = true })
+    Assert(#swornTip >= 1 and swornTip[1].left:find("SWORN ENEMY") ~= nil, "Enemy tooltip displays [SWORN ENEMY] badge")
+
+    -- Simulate Allied House (otherHid) declaring 'Shadow' as SWORN_ENEMY and 'Storm' house as RIVAL
+    local alliedH = FamilyLineDB.houses[otherHid]
+    alliedH.diplomacy = alliedH.diplomacy or {}
+    alliedH.diplomacy["enemy:shadow"] = "SWORN_ENEMY"
+
+    local alliedForShadow = FamilyLineAPI.GetAlliedRelationsForTarget("Shadow", { isEnemy = true })
+    Assert(#alliedForShadow >= 1, "GetAlliedRelationsForTarget discovers Allied House declaring Shadow as SWORN_ENEMY")
+    AssertEq(alliedForShadow[1].allyHouseId, otherHid, "Bridge ally house matches otherHid")
+    AssertEq(alliedForShadow[1].targetRelation, "SWORN_ENEMY", "Bridge relation is SWORN_ENEMY")
+    AssertEq(alliedForShadow[1].isSwornEnemy, true, "Bridge relation flags isSwornEnemy=true")
+
+    -- Enemy tooltip also alerts when target is Sworn Enemy of an Allied House
+    local allySwornTip = ns.Tooltip.BuildLines({ fullName = "Drax Shadow", firstName = "Drax", surname = "Shadow", isEnemy = true })
+    local foundAllySwornLine = false
+    for i = 1, #allySwornTip do
+        if allySwornTip[i].left:find("Sworn Enemy of Allied") and allySwornTip[i].left:find(alliedH.displayName, 1, true) then
+            foundAllySwornLine = true
+        end
+    end
+    Assert(foundAllySwornLine, "Enemy tooltip displays 'Sworn Enemy of Allied: <House>' alert")
+
+    -- Enemy Dossier ViewModel surfaces both myFeud and alliedRelations
+    local shadowVm = ns.DossierFrame.BuildViewModel({ fullName = "Drax Shadow", surname = "Shadow", isEnemy = true })
+    Assert(shadowVm ~= nil and #shadowVm.alliedRelations >= 1 and shadowVm.alliedRelations[1].isSwornEnemy == true, "Dossier ViewModel surfaces Allied Sworn Enemy relations")
+
+    -- Clear feud via /fl house feud Frost clear
+    ns.Bootstrap.HandleSlashCommand("house feud Frost clear")
+    AssertEq(FamilyLineAPI.GetEnemyFeud("Frost"), "NONE", "/fl house feud Frost clear clears SWORN_ENEMY cleanly")
+    alliedH.diplomacy["enemy:shadow"] = nil
+end
 
 _G.CreateFrame = origCreateFrame
 _G.UIParent = origUIParent

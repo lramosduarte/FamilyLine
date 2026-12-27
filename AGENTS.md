@@ -10,7 +10,15 @@ Single source of instructions for all AI agents (Claude, Codex, Gemini, Antigrav
 
 ## Spec-Driven Subcontext Protocol (CRITICAL)
 
-Do **NOT** load the entire repository or every spec blindly. Load ONLY the master architecture map plus the sub-spec(s) for the exact module or extension you are working on:
+Do **NOT** load the entire repository or every spec blindly. Load ONLY the master architecture map, the local module `AGENTS.md`, and the sub-spec(s) for the exact module or extension you are working on:
+
+### Per-Module `AGENTS.md` Index
+- `Core/AGENTS.md` — Core runtime modules (`platform-storage`, `houses-chat`, `reputation-tracker`, `p2p-sync`, `extension-platform`)
+- `UI/AGENTS.md` — Core UI shell (`Tooltip`, `ContextMenu`, `DossierFrame`, `LedgerFrame`, `Toast`, `InvitePopup`)
+- `FamilyLine_Diagrams/AGENTS.md` — Visual Diagrams satellite addon
+- `FamilyLine_HeadHunter/AGENTS.md` — HeadHunter Intel satellite addon
+- `FamilyLine_QuestSync/AGENTS.md` — Family Quest Sync satellite addon
+- `FamilyLine_Locale_ptBR/AGENTS.md` — Brazilian Portuguese satellite locale pack
 
 1. **Always read first:** [specs/specs.md](specs/specs.md) — Master architecture, platform constraints, module map, and roadmap.
 2. **Then read ONLY the target sub-spec(s):**

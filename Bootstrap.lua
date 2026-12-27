@@ -240,6 +240,19 @@ local function HandleHouseCommand(rest)
             return
         end
         ns.Print(string.format(L.HOUSE_DIPLO_SET, targetId, map[sub]))
+    elseif sub == "feud" then
+        local sur, mode = args:match("^(%S+)%s*(%S*)$")
+        if not sur then
+            ns.Warn("Usage: /fl house feud <EnemySurname> [sworn|clear]")
+            return
+        end
+        local st = (mode and mode:lower() == "clear") and ns.House.FEUD.NONE or ns.House.FEUD.SWORN_ENEMY
+        local ok, res = ns.House.SetEnemyFeud(sur, st)
+        if not ok then
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+            return
+        end
+        ns.Print(string.format(L.HOUSE_FEUD_SET, sur, res))
     else
         ns.Warn(string.format(L.UNKNOWN_COMMAND, "house " .. sub))
     end

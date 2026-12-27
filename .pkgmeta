@@ -19,6 +19,7 @@ ignore:
   - .gitignore
   - .pkgmeta
   - AGENTS.md
+  - "**/AGENTS.md"
   - CHANGELOG.md
   - Media/icon.png
   - README.md
