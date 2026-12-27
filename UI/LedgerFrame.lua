@@ -385,30 +385,66 @@ function Ledger.QueryEnemyFamilies(period, searchQuery, filterIdOrWantedOnly, so
 end
 
 function Ledger.QuerySameFactionHouses(filterMode, searchQuery)
-    local db = ns.DB.GetAccountDB()
     local q = (searchQuery and searchQuery:lower():match("^%s*(.-)%s*$")) or ""
     local fm = (filterMode or "ALL"):upper()
     local list = {}
 
-    for houseId, h in pairs(db.houses or {}) do
-        local rep = ns.Reputation.GetSameFactionSummary(houseId)
-        local diplo = rep and rep.diplomacy or ns.House.DIPLOMACY.NEUTRAL
+    local grouped = (ns.House and ns.House.GetGroupedSameFactionFamilies)
+        and ns.House.GetGroupedSameFactionFamilies()
+        or {}
+
+    -- Include own House in "ALL" / "TRUSTED" view for backward compatibility with catalog listing
+    local myHouse = ns.House and ns.House.GetMyHouse and ns.House.GetMyHouse()
+    local items = {}
+    if myHouse then
+        local myMembers = ns.House.GetVerifiedMembers(myHouse.houseId)
+        items[#items + 1] = {
+            verified = true,
+            houseId = myHouse.houseId,
+            groupKey = myHouse.houseId,
+            displayName = myHouse.displayName,
+            surname = myHouse.surname,
+            surnameKey = ns.Api.NormalizeSurnameKey(myHouse.surname),
+            diplomacy = ns.House.DIPLOMACY.NEUTRAL,
+            memberCount = #myMembers,
+            contacts = {},
+        }
+    end
+    for i = 1, #grouped do
+        items[#items + 1] = grouped[i]
+    end
+
+    for i = 1, #items do
+        local g = items[i]
+        local rep = g.houseId and ns.Reputation.GetSameFactionSummary(g.houseId) or nil
+        local diplo = g.diplomacy or ns.House.DIPLOMACY.NEUTRAL
         local matchFilter = (fm == "ALL")
             or (fm == "ALLIED" and diplo == ns.House.DIPLOMACY.ALLIED)
             or (fm == "RIVAL" and diplo == ns.House.DIPLOMACY.RIVAL)
             or (fm == "TRUSTED" and rep and rep.score >= 200)
+
         local matchSearch = (q == "")
-            or h.displayName:lower():find(q, 1, true)
-            or h.surname:lower():find(q, 1, true)
-            or houseId:lower():find(q, 1, true)
+            or (g.displayName and g.displayName:lower():find(q, 1, true))
+            or (g.surname and g.surname:lower():find(q, 1, true))
+            or (g.houseId and g.houseId:lower():find(q, 1, true))
+        if not matchSearch and g.contacts then
+            for j = 1, #g.contacts do
+                if g.contacts[j]:lower():find(q, 1, true) then
+                    matchSearch = true
+                    break
+                end
+            end
+        end
 
         if matchFilter and matchSearch then
-            local members = ns.House.GetVerifiedMembers(houseId)
             list[#list + 1] = {
-                houseId = houseId,
-                displayName = h.displayName,
-                surname = h.surname,
-                memberCount = #members,
+                verified = g.verified,
+                houseId = g.houseId,
+                groupKey = g.groupKey,
+                displayName = g.displayName,
+                surname = g.surname,
+                memberCount = g.memberCount or 0,
+                contacts = g.contacts or {},
                 diplomacy = diplo,
                 score = rep and rep.score or 0,
                 tier = rep and rep.tier or ns.Reputation.GetSameFactionTier(0),
@@ -421,8 +457,11 @@ function Ledger.QuerySameFactionHouses(filterMode, searchQuery)
             local ord = { ALLIED = 1, NEUTRAL = 2, RIVAL = 3 }
             return (ord[a.diplomacy] or 9) < (ord[b.diplomacy] or 9)
         end
+        if a.verified ~= b.verified then
+            return a.verified and not b.verified
+        end
         if a.score ~= b.score then return a.score > b.score end
-        return a.displayName < b.displayName
+        return tostring(a.displayName) < tostring(b.displayName)
     end)
     return list
 end
@@ -1133,34 +1172,43 @@ local function BuildAlliesPanel(panel)
         row.dipBtn = dipBtn
     end
 
-    -- Direct Diplomacy bar by HouseId (replaces /fl house ally|rival|neutral)
+    -- Direct Diplomacy bar by Character Name OR HouseId (+ Target auto-fill button!)
     local dipLbl = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     dipLbl:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -354)
     BindLoc(dipLbl, "ALLIES_DIPLO_LBL")
 
     local dipInput = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-    dipInput:SetSize(160, 20)
-    dipInput:SetPoint("LEFT", dipLbl, "RIGHT", 10, 0)
+    dipInput:SetSize(150, 20)
+    dipInput:SetPoint("LEFT", dipLbl, "RIGHT", 8, 0)
     dipInput:SetAutoFocus(false)
     if dipInput.SetFontObject then dipInput:SetFontObject("ChatFontNormal") end
     if dipInput.SetTextColor then dipInput:SetTextColor(1, 1, 1, 1) end
     dipInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     panel.dipInput = dipInput
 
-    local function ApplyManualDiplo(status)
-        local hid = (dipInput:GetText() or ""):match("^%s*(.-)%s*$")
-        local ok, err = ns.House.SetDiplomacy(hid, status)
-        if not ok then
-            ns.Warn(string.format(ns.L.HOUSE_ERROR, tostring(err)))
+    panel.useAllyTargetBtn = CreateButton(panel, "ENEMIES_BTN_USE_TARGET", 342, -349, 54, 20, function()
+        local ident = ns.Api.SafeUnitIdentity("target")
+        if ident and (not ident.isEnemy) and ident.fullName then
+            dipInput:SetText(ident.fullName)
         else
-            ns.Print(string.format(ns.L.HOUSE_DIPLO_SET, hid, status))
+            ns.Warn(ns.L.ALLIES_ERR_NO_TARGET)
+        end
+    end)
+
+    local function ApplyManualDiplo(status)
+        local targetStr = (dipInput:GetText() or ""):match("^%s*(.-)%s*$")
+        local ok, res = ns.House.SetDiplomacy(targetStr, status)
+        if not ok then
+            ns.Warn(string.format(ns.L.HOUSE_ERROR, tostring(res)))
+        else
+            ns.Print(string.format(ns.L.HOUSE_DIPLO_SET, tostring(res or targetStr), status))
             dipInput:SetText("")
             panel.Refresh()
         end
     end
-    CreateButton(panel, "ALLIES_BTN_ALLIED", 386, -349, 72, 20, function() ApplyManualDiplo(ns.House.DIPLOMACY.ALLIED) end)
-    CreateButton(panel, "ALLIES_BTN_RIVAL", 464, -349, 72, 20, function() ApplyManualDiplo(ns.House.DIPLOMACY.RIVAL) end)
-    CreateButton(panel, "ALLIES_BTN_NEUTRAL", 542, -349, 76, 20, function() ApplyManualDiplo(ns.House.DIPLOMACY.NEUTRAL) end)
+    CreateButton(panel, "ALLIES_BTN_ALLIED", 400, -349, 68, 20, function() ApplyManualDiplo(ns.House.DIPLOMACY.ALLIED) end)
+    CreateButton(panel, "ALLIES_BTN_RIVAL", 472, -349, 68, 20, function() ApplyManualDiplo(ns.House.DIPLOMACY.RIVAL) end)
+    CreateButton(panel, "ALLIES_BTN_NEUTRAL", 544, -349, 72, 20, function() ApplyManualDiplo(ns.House.DIPLOMACY.NEUTRAL) end)
 
     function panel.Refresh()
         local list = Ledger.QuerySameFactionHouses(allyFilter, allySearch)
@@ -1170,20 +1218,48 @@ local function BuildAlliesPanel(panel)
             local row = panel.rows[i]
             local item = list[i]
             if item then
-                row.text:SetText(string.format(
-                    ns.L.ALLIES_ROW_FMT,
-                    item.displayName, item.houseId, item.diplomacy,
-                    item.tier.color, item.tier.label, item.score, item.memberCount
-                ))
-                row:SetScript("OnClick", function()
-                    ns.DossierFrame.OpenForHouse(item.houseId)
-                end)
-                if canDiplo and myHouse.houseId ~= item.houseId then
+                if item.verified and item.houseId then
+                    row.text:SetText(string.format(
+                        ns.L.ALLIES_ROW_FMT,
+                        item.displayName, item.houseId, item.diplomacy,
+                        item.tier.color, item.tier.label, item.score, item.memberCount
+                    ))
+                    row:SetScript("OnClick", function()
+                        ns.DossierFrame.OpenForHouse(item.houseId)
+                    end)
+                else
+                    local contactPreview = table.concat(item.contacts or {}, ", ", 1, math.min(2, #(item.contacts or {})))
+                    if #(item.contacts or {}) > 2 then
+                        contactPreview = contactPreview .. string.format(" (+%d)", #item.contacts - 2)
+                    end
+                    row.text:SetText(string.format(
+                        ns.L.ALLIES_ROW_UNVERIFIED_FMT,
+                        item.displayName, item.diplomacy, contactPreview
+                    ))
+                    row:SetScript("OnClick", function()
+                        ns.DossierFrame.OpenForContext({
+                            fullName = (item.contacts and item.contacts[1]) or item.displayName,
+                            surname = item.surname,
+                            surnameKey = ns.Api.NormalizeSurnameKey(item.surname),
+                            isEnemy = false,
+                            isFriend = true,
+                        })
+                    end)
+                end
+                if canDiplo and (not item.houseId or myHouse.houseId ~= item.houseId) then
                     row.dipBtn:SetText(item.diplomacy)
                     row.dipBtn:SetScript("OnClick", function()
-                        local ok, res = Ledger.CycleHouseDiplomacy(item.houseId)
+                        local ok, res
+                        if item.verified and item.houseId then
+                            ok, res = Ledger.CycleHouseDiplomacy(item.houseId)
+                        else
+                            local nextDip = (item.diplomacy == ns.House.DIPLOMACY.ALLIED)
+                                and ns.House.DIPLOMACY.RIVAL
+                                or ns.House.DIPLOMACY.NEUTRAL
+                            ok, res = ns.House.SetUnverifiedFamilyDiplomacy(item.surname, nextDip)
+                        end
                         if ok then
-                            ns.Print(string.format(ns.L.HOUSE_DIPLO_SET, item.houseId, res))
+                            ns.Print(string.format(ns.L.HOUSE_DIPLO_SET, item.houseId or item.displayName, tostring(res)))
                         else
                             ns.Warn(string.format(ns.L.HOUSE_ERROR, tostring(res)))
                         end

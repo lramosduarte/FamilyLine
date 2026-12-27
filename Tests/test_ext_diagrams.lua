@@ -235,6 +235,7 @@ return function(ctx)
         local origGetFeuds = FamilyLineAPI.GetHouseEnemyFeuds
         local origGetFeud = FamilyLineAPI.GetEnemyFeud
         local origGetAlliedRels = FamilyLineAPI.GetAlliedRelationsForTarget
+        local origGetGrouped = FamilyLineAPI.GetGroupedSameFactionFamilies
 
         local dipHouse = {
             houseId = "Bodock#100",
@@ -274,6 +275,11 @@ return function(ctx)
             if hid == "Silva#200" and k == "shadow" then return "SWORN_ENEMY" end
             return "NONE"
         end
+        FamilyLineAPI.GetGroupedSameFactionFamilies = function()
+            return {
+                { verified = false, houseId = nil, groupKey = "unverified:valerion", displayName = "Valerion Family", surname = "Valerion", diplomacy = "ALLIED", contacts = { "Kael Valerion", "Mira Valerion" } },
+            }
+        end
         FamilyLineAPI.GetAlliedRelationsForTarget = function(target, opts)
             if opts and opts.isEnemy == false and target == "Storm#400" then
                 return {
@@ -289,15 +295,16 @@ return function(ctx)
         end
 
         local okF, fErr = pcall(function()
-            -- ALLIES filter shows both Allied House Silva AND Neutral House Storm
+            -- ALLIES filter shows Allied House Silva, Neutral House Storm, AND Unverified Allied Family Valerion!
             local alliesLayout = extNs.DiagramsTab.BuildDiplomacyGraphLayout(dipHouse, 620, 340, { filter = "ALLIES" })
-            local hasSilva, hasStorm, hasEnemyInAllies = false, false, false
+            local hasSilva, hasStorm, hasValerion, hasEnemyInAllies = false, false, false, false
             for _, n in ipairs(alliesLayout.nodes) do
                 if n.houseId == "Silva#200" then hasSilva = true end
                 if n.houseId == "Storm#400" and n.kind == "NEUTRAL" then hasStorm = true end
+                if n.verified == false and n.surname == "Valerion" and n.kind == "ALLIED" then hasValerion = true end
                 if n.kind == "ENEMY" then hasEnemyInAllies = true end
             end
-            ctx.Assert(hasSilva and hasStorm, "ALLIES filter displays both Allied and known Neutral same-faction Houses")
+            ctx.Assert(hasSilva and hasStorm and hasValerion, "ALLIES filter displays Verified Allied, Neutral Houses, and Unverified Character-Allied Family Groups")
             ctx.AssertEq(hasEnemyInAllies, false, "ALLIES filter excludes enemy families")
 
             -- FEUDS filter shows Frost (my Sworn Enemy) & Shadow (Ally's Sworn Enemy), excluding Random
@@ -343,6 +350,7 @@ return function(ctx)
         FamilyLineAPI.GetHouseEnemyFeuds = origGetFeuds
         FamilyLineAPI.GetEnemyFeud = origGetFeud
         FamilyLineAPI.GetAlliedRelationsForTarget = origGetAlliedRels
+        FamilyLineAPI.GetGroupedSameFactionFamilies = origGetGrouped
         if not okF then error(fErr) end
     end
 

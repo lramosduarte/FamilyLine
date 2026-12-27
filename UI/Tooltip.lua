@@ -113,11 +113,37 @@ function Tooltip.BuildLines(ident)
                 left = string.format(ns.L.TIP_SURNAME_DENIED_FMT, ident.surname, ColorText("ffff4444", ns.L.TIP_DENIED)),
                 r = 0.9, g = 0.5, b = 0.5,
             }
-        elseif settings.showUnverifiedTooltip ~= false then
-            lines[#lines + 1] = {
-                left = string.format(ns.L.TIP_SURNAME_UNVERIFIED_FMT, ident.surname),
-                r = 0.65, g = 0.65, b = 0.65,
-            }
+        else
+            local charDip, charScope
+            if ns.House.GetCharacterDiplomacy then
+                charDip, charScope = ns.House.GetCharacterDiplomacy(ident.fullName)
+            end
+            if charDip == ns.House.DIPLOMACY.ALLIED and charScope == "CHARACTER" then
+                lines[#lines + 1] = {
+                    left = string.format(ns.L.TIP_SURNAME_CONTACT_FMT, ident.surname, ColorText("ff33ccff", ns.L.TIP_ALLIED_CONTACT)),
+                    r = 0.75, g = 0.92, b = 1.0,
+                }
+            elseif charDip == ns.House.DIPLOMACY.RIVAL and charScope == "CHARACTER" then
+                lines[#lines + 1] = {
+                    left = string.format(ns.L.TIP_SURNAME_CONTACT_FMT, ident.surname, ColorText("ffff8833", ns.L.TIP_RIVAL_CONTACT)),
+                    r = 1.0, g = 0.72, b = 0.5,
+                }
+            elseif charDip == ns.House.DIPLOMACY.ALLIED and charScope == "SURNAME_GROUP" then
+                lines[#lines + 1] = {
+                    left = string.format(ns.L.TIP_SURNAME_GROUP_ALLY_FMT, ident.surname),
+                    r = 0.58, g = 0.82, b = 0.92,
+                }
+            elseif charDip == ns.House.DIPLOMACY.RIVAL and charScope == "SURNAME_GROUP" then
+                lines[#lines + 1] = {
+                    left = string.format(ns.L.TIP_SURNAME_GROUP_RIVAL_FMT, ident.surname),
+                    r = 0.9, g = 0.62, b = 0.45,
+                }
+            elseif settings.showUnverifiedTooltip ~= false then
+                lines[#lines + 1] = {
+                    left = string.format(ns.L.TIP_SURNAME_UNVERIFIED_FMT, ident.surname),
+                    r = 0.65, g = 0.65, b = 0.65,
+                }
+            end
         end
     end
 

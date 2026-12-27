@@ -48,7 +48,7 @@ Mapped in `.pkgmeta` under `move-folders: FamilyLine/FamilyLine_Diagrams: Family
 ### 3.1 Core Queries Read
 - `FamilyLineAPI.GetMyHouse()`
 - `FamilyLineAPI.GetVerifiedHouseMembers(houseId)`
-- `FamilyLineAPI.GetHouse(houseId)` / `GetAllHouses()` / `GetHouseDiplomacy(targetHouseId)` / `IsHouseLeader(houseId)`
+- `FamilyLineAPI.GetHouse(houseId)` / `GetAllHouses()` / `GetHouseDiplomacy(targetHouseId)` / `GetGroupedSameFactionFamilies(houseId)` / `IsHouseLeader(houseId)`
 - `FamilyLineAPI.GetEnemyFeud(surname, houseId)` / `GetHouseEnemyFeuds(houseId)` / `GetAlliedRelationsForTarget(target, opts)`
 - `FamilyLineAPI.SetEnemyFeud(surname, status)` / `SetHouseDiplomacy(houseId, status)` *(leader-guarded quick mark buttons)*
 - `FamilyLineAPI.ListEnemyFamilies()` / `GetEnemyLedger(surname)`

@@ -2,6 +2,15 @@
 
 All notable changes to **FamilyLine** are documented in this file.
 
+## [0.6.0] - 2026-12-27
+
+### Added
+- **Character-Based Allies, Automatic Family Grouping & Safe Verification Auto-Upgrade:**
+  - Leaders can now mark **any friendly player (`FirstName Surname`)** as `ALLIED` or `RIVAL`—even if they have not installed FamilyLine or founded a House yet—via right-click → **Inspect Family** → **Set Allied**, the new one-click **`Target`** button on the **Allies** tab, or `/fl house ally|rival|neutral <FirstName Surname | HouseId>`.
+  - Pre-House character allies (`char:<FirstName> <Surname>`, signed inside the House manifest) are automatically **grouped by surname** in both the **Allies** tab and **`FamilyLine_Diagrams` (`Diplomacy & Feuds`)**, displaying tracked contact names.
+  - **Safe Auto-Upgrade (`ReconcileCharacterDiplomacyForHouse`):** As soon as a verified House manifest arrives containing that exact character as a verified member, the alliance/rivalry automatically upgrades to the **Verified House (`HouseId`)** and cleans up the temporary `char:` entry—while ignoring unrelated namesake Houses that do not include that character.
+  - **Tooltips:** Show `[Allied Contact]` / `[Rival Contact]` for marked pre-House characters, `(Unverified - Allied Family)` for unverified namesakes, and automatically upgrade to `[Verified - Allied]` once verified.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

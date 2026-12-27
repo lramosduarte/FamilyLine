@@ -168,8 +168,10 @@ FamilyLineAPI.RegisterLocale("ptBR", "Português (Brasil)", {
     ALLIES_BTN_TRUSTED = "Confiáveis",
     ALLIES_BTN_RIVAL = "Rivais",
     ALLIES_BTN_NEUTRAL = "Neutra",
-    ALLIES_DIPLO_LBL = "Definir Diplomacia (ID da Casa):",
+    ALLIES_DIPLO_LBL = "Aliado (Nome ou HouseId):",
+    ALLIES_ERR_NO_TARGET = "Nenhum jogador aliado válido selecionado.",
     ALLIES_ROW_FMT = "%s (%s)  |  [%s]  |  |c%s%s (%d)|r  |  Membros: %d",
+    ALLIES_ROW_UNVERIFIED_FMT = "%s (Não verificada)  |  [%s]  |  Contatos: %s",
 
     -- Diagrams Tab
     DIAG_BTN_TREE = "Árvore Familiar",
@@ -184,6 +186,8 @@ FamilyLineAPI.RegisterLocale("ptBR", "Português (Brasil)", {
     DIAG_SUB_ALLIED = "Casa ALIADA",
     DIAG_SUB_RIVAL = "Casa RIVAL",
     DIAG_SUB_NEUTRAL = "Casa Neutra",
+    DIAG_SUB_UNVERIFIED_FMT = "%s (Não verif.: %d)",
+    DIAG_TIP_CONTACTS = "Contatos: %s",
     DIAG_FILTER_ALL = "Todos",
     DIAG_FILTER_ALLIES = "Aliados",
     DIAG_FILTER_ENEMIES = "Inimigos",
@@ -288,7 +292,12 @@ FamilyLineAPI.RegisterLocale("ptBR", "Português (Brasil)", {
     TIP_VERIFIED_ALLIED = "[Verificado - Aliado]",
     TIP_VERIFIED_RIVAL = "[Verificado - Rival]",
     TIP_DENIED = "[Negado]",
+    TIP_ALLIED_CONTACT = "[Contato Aliado]",
+    TIP_RIVAL_CONTACT = "[Contato Rival]",
     TIP_SURNAME_DENIED_FMT = "Sobrenome: %s %s",
+    TIP_SURNAME_CONTACT_FMT = "Sobrenome: %s %s",
+    TIP_SURNAME_GROUP_ALLY_FMT = "Sobrenome: %s (Não verif. - Família Aliada)",
+    TIP_SURNAME_GROUP_RIVAL_FMT = "Sobrenome: %s (Não verif. - Família Rival)",
     TIP_SURNAME_UNVERIFIED_FMT = "Sobrenome: %s (Não verificado)",
 
     -- PvP Toast

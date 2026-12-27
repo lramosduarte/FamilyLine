@@ -393,15 +393,18 @@ local function CollectSameFactionEntries(house, includeNeutral)
 
     if house and house.diplomacy then
         for targetHid, status in pairs(house.diplomacy) do
-            if type(targetHid) == "string" and targetHid:sub(1, 6) ~= "enemy:" then
+            if type(targetHid) == "string" and targetHid:sub(1, 6) ~= "enemy:" and targetHid:sub(1, 5) ~= "char:" then
                 if status == "ALLIED" or status == "RIVAL" then
                     local h = allHouses[targetHid] or (FamilyLineAPI.GetHouse and FamilyLineAPI.GetHouse(targetHid))
                     seenHouses[targetHid] = true
                     entries[#entries + 1] = {
+                        verified = true,
                         houseId = targetHid,
+                        groupKey = targetHid,
                         title = (h and h.displayName) or targetHid,
                         surname = (h and h.surname) or targetHid:match("^([^#]+)"),
                         status = status,
+                        contacts = {},
                     }
                 end
             end
@@ -415,12 +418,34 @@ local function CollectSameFactionEntries(house, includeNeutral)
                 if status == "ALLIED" or status == "RIVAL" then
                     seenHouses[hid] = true
                     entries[#entries + 1] = {
+                        verified = true,
                         houseId = hid,
+                        groupKey = hid,
                         title = (h and h.displayName) or hid,
                         surname = (h and h.surname) or hid:match("^([^#]+)"),
                         status = status,
+                        contacts = {},
                     }
                 end
+            end
+        end
+    end
+
+    -- Include unverified surname groups built from char:<FirstName Surname> allies/rivals!
+    if house and FamilyLineAPI.GetGroupedSameFactionFamilies then
+        local grouped = FamilyLineAPI.GetGroupedSameFactionFamilies(house.houseId) or {}
+        for i = 1, #grouped do
+            local g = grouped[i]
+            if not g.verified and (g.diplomacy == "ALLIED" or g.diplomacy == "RIVAL") then
+                entries[#entries + 1] = {
+                    verified = false,
+                    houseId = nil,
+                    groupKey = g.groupKey,
+                    title = g.displayName,
+                    surname = g.surname,
+                    status = g.diplomacy,
+                    contacts = g.contacts or {},
+                }
             end
         end
     end
@@ -431,10 +456,13 @@ local function CollectSameFactionEntries(house, includeNeutral)
             if (not house or hid ~= house.houseId) and not seenHouses[hid] then
                 seenHouses[hid] = true
                 entries[#entries + 1] = {
+                    verified = true,
                     houseId = hid,
+                    groupKey = hid,
                     title = (h and h.displayName) or hid,
                     surname = (h and h.surname) or hid:match("^([^#]+)"),
                     status = "NEUTRAL",
+                    contacts = {},
                 }
             end
         end
@@ -444,6 +472,9 @@ local function CollectSameFactionEntries(house, includeNeutral)
     table.sort(entries, function(a, b)
         if a.status ~= b.status then
             return (ord[a.status] or 9) < (ord[b.status] or 9)
+        end
+        if a.verified ~= b.verified then
+            return a.verified and not b.verified
         end
         return tostring(a.title) < tostring(b.title)
     end)
@@ -616,13 +647,30 @@ function LayoutEngine.BuildDiplomacyGraphLayout(house, canvasW, canvasH, opts)
             local edgeColor = isAllied and { 0.22, 0.85, 0.95, 0.85 }
                 or (isRival and { 1.0, 0.55, 0.2, 0.85 } or { 0.5, 0.56, 0.66, 0.45 })
             local sub = isAllied and subAllied or (isRival and subRival or subNeutral)
+            local extraTips = {}
+            if not item.verified then
+                sub = string.format(
+                    Str("DIAG_SUB_UNVERIFIED_FMT", "%s (Unverified: %d)"),
+                    item.status,
+                    #(item.contacts or {})
+                )
+                if #(item.contacts or {}) > 0 then
+                    extraTips[#extraTips + 1] = string.format(
+                        Str("DIAG_TIP_CONTACTS", "Contacts: %s"),
+                        table.concat(item.contacts, ", ")
+                    )
+                end
+            end
 
             local node = {
-                id = "ally:" .. item.houseId,
+                id = "ally:" .. (item.groupKey or item.houseId or tostring(i)),
                 title = item.title,
                 subtitle = sub,
                 houseId = item.houseId,
                 surname = item.surname,
+                verified = item.verified,
+                contacts = item.contacts,
+                extraTooltipLines = extraTips,
                 diplomacy = item.status,
                 x = targetX,
                 y = y,

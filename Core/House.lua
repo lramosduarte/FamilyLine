@@ -32,6 +32,7 @@ House.FEUD = {
 }
 
 House.ENEMY_DIPLO_PREFIX = "enemy:"
+House.CHAR_DIPLO_PREFIX = "char:"
 
 House.STATE = {
     VERIFIED = "VERIFIED",
@@ -793,32 +794,135 @@ function House.JoinFromAcceptedManifest(houseId, channelPassword)
 end
 
 -- ============================================================
--- House Diplomacy (Same Faction) & Sworn Enemy Feuds (Opposite Faction)
+-- House Diplomacy (Same Faction: Verified Houses & Pre-House Characters)
+-- & Sworn Enemy Feuds (Opposite Faction)
 -- ============================================================
-function House.SetDiplomacy(targetHouseId, status, actorFullName)
+local function RemoveCharDiploByCompact(diploMap, targetCompact)
+    if not diploMap or not targetCompact then return end
+    local pfxLen = #House.CHAR_DIPLO_PREFIX
+    local toRemove = {}
+    for k in pairs(diploMap) do
+        if type(k) == "string" and k:sub(1, pfxLen) == House.CHAR_DIPLO_PREFIX then
+            local namePart = k:sub(pfxLen + 1)
+            if ns.Api.CompactName(namePart) == targetCompact then
+                toRemove[#toRemove + 1] = k
+            end
+        end
+    end
+    for i = 1, #toRemove do
+        diploMap[toRemove[i]] = nil
+    end
+end
+
+function House.SetDiplomacy(targetHouseIdOrName, status, actorFullName)
     local house = House.GetMyHouse()
     if not house then return false, "NO_HOUSE" end
     if not House.IsLeader(house, actorFullName) then
         return false, "LEADER_ONLY"
     end
-    if not targetHouseId or targetHouseId == "" or targetHouseId == house.houseId
-        or tostring(targetHouseId):sub(1, #House.ENEMY_DIPLO_PREFIX) == House.ENEMY_DIPLO_PREFIX then
+    local raw = (type(targetHouseIdOrName) == "string" and targetHouseIdOrName:match("^%s*(.-)%s*$")) or ""
+    if raw == "" or raw == house.houseId
+        or raw:sub(1, #House.ENEMY_DIPLO_PREFIX) == House.ENEMY_DIPLO_PREFIX then
         return false, "INVALID_TARGET_HOUSE"
     end
     if status ~= House.DIPLOMACY.ALLIED and status ~= House.DIPLOMACY.NEUTRAL and status ~= House.DIPLOMACY.RIVAL then
         return false, "INVALID_DIPLOMACY"
     end
+
     house.diplomacy = house.diplomacy or {}
-    if status == House.DIPLOMACY.NEUTRAL then
-        house.diplomacy[targetHouseId] = nil
+    local resolvedKey = raw
+    local isVerifiedTarget = true
+
+    if raw:find("#", 1, true) and raw:sub(1, #House.CHAR_DIPLO_PREFIX) ~= House.CHAR_DIPLO_PREFIX then
+        -- Verified HouseId target (e.g. "Silva#A7F2")
+        if status == House.DIPLOMACY.NEUTRAL then
+            house.diplomacy[raw] = nil
+        else
+            house.diplomacy[raw] = status
+        end
     else
-        house.diplomacy[targetHouseId] = status
+        -- Character name target ("FirstName Surname" or "char:FirstName Surname")
+        local charRaw = raw
+        if charRaw:sub(1, #House.CHAR_DIPLO_PREFIX) == House.CHAR_DIPLO_PREFIX then
+            charRaw = charRaw:sub(#House.CHAR_DIPLO_PREFIX + 1)
+        end
+        local first, sur = ns.Api.SplitFullName(charRaw)
+        if not first or not sur then
+            return false, "INVALID_TARGET_HOUSE"
+        end
+        local fullName = ns.Api.BuildFullName(first, sur)
+        local ck = ns.Api.CompactName(fullName)
+        if house.members and house.members[ck] then
+            return false, "CANNOT_ALLY_OWN_HOUSE"
+        end
+
+        -- Auto-resolve to verified HouseId if this character already belongs to a verified House!
+        local state, verifiedHid = House.GetCharacterVerificationState(fullName)
+        RemoveCharDiploByCompact(house.diplomacy, ck)
+        if state == House.STATE.VERIFIED and verifiedHid and verifiedHid ~= house.houseId then
+            resolvedKey = verifiedHid
+            isVerifiedTarget = true
+            if status == House.DIPLOMACY.NEUTRAL then
+                house.diplomacy[verifiedHid] = nil
+            else
+                house.diplomacy[verifiedHid] = status
+            end
+        else
+            resolvedKey = House.CHAR_DIPLO_PREFIX .. fullName
+            isVerifiedTarget = false
+            if status ~= House.DIPLOMACY.NEUTRAL then
+                house.diplomacy[resolvedKey] = status
+            end
+        end
     end
+
     local actor = GetActorIdentity(actorFullName)
     BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
-    ns.FireCallback("DIPLOMACY_UPDATED", targetHouseId, status)
+    ns.FireCallback("DIPLOMACY_UPDATED", resolvedKey, status)
     ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
-    return true
+    return true, resolvedKey, isVerifiedTarget
+end
+
+function House.SetUnverifiedFamilyDiplomacy(surname, status, actorFullName)
+    local house = House.GetMyHouse()
+    if not house then return false, "NO_HOUSE" end
+    if not House.IsLeader(house, actorFullName) then
+        return false, "LEADER_ONLY"
+    end
+    local sk = ns.Api.NormalizeSurnameKey(surname)
+    if not sk then return false, "INVALID_SURNAME" end
+    if status ~= House.DIPLOMACY.ALLIED and status ~= House.DIPLOMACY.NEUTRAL and status ~= House.DIPLOMACY.RIVAL then
+        return false, "INVALID_DIPLOMACY"
+    end
+
+    house.diplomacy = house.diplomacy or {}
+    local pfxLen = #House.CHAR_DIPLO_PREFIX
+    local matched = {}
+    for k in pairs(house.diplomacy) do
+        if type(k) == "string" and k:sub(1, pfxLen) == House.CHAR_DIPLO_PREFIX then
+            local fullName = k:sub(pfxLen + 1)
+            local _, sur = ns.Api.SplitFullName(fullName)
+            if sur and ns.Api.NormalizeSurnameKey(sur) == sk then
+                matched[#matched + 1] = k
+            end
+        end
+    end
+    if #matched == 0 then
+        return false, "NO_CONTACTS_FOR_SURNAME"
+    end
+    for i = 1, #matched do
+        if status == House.DIPLOMACY.NEUTRAL then
+            house.diplomacy[matched[i]] = nil
+        else
+            house.diplomacy[matched[i]] = status
+        end
+    end
+
+    local actor = GetActorIdentity(actorFullName)
+    BumpAndSign(house, House.GetMySigningKey(), actor and actor.fullName or nil)
+    ns.FireCallback("DIPLOMACY_UPDATED", "unverified:" .. sk, status)
+    ns.FireCallback("HOUSE_UPDATED", house.houseId, house)
+    return true, status
 end
 
 function House.GetDiplomacy(targetHouseId)
@@ -826,7 +930,9 @@ function House.GetDiplomacy(targetHouseId)
     if not house or not targetHouseId then
         return House.DIPLOMACY.NEUTRAL
     end
-    if tostring(targetHouseId):sub(1, #House.ENEMY_DIPLO_PREFIX) == House.ENEMY_DIPLO_PREFIX then
+    local s = tostring(targetHouseId)
+    if s:sub(1, #House.ENEMY_DIPLO_PREFIX) == House.ENEMY_DIPLO_PREFIX
+        or s:sub(1, #House.CHAR_DIPLO_PREFIX) == House.CHAR_DIPLO_PREFIX then
         return House.DIPLOMACY.NEUTRAL
     end
     local st = house.diplomacy and house.diplomacy[targetHouseId]
@@ -834,6 +940,191 @@ function House.GetDiplomacy(targetHouseId)
         return st
     end
     return House.DIPLOMACY.NEUTRAL
+end
+
+-- Resolves same-faction diplomacy for any character:
+-- Returns (status, scope, verifiedHouseId) where scope is "HOUSE" | "CHARACTER" | "SURNAME_GROUP" | "NONE".
+function House.GetCharacterDiplomacy(fullName, optionalHouseId)
+    local house = optionalHouseId and House.GetHouse(optionalHouseId) or House.GetMyHouse()
+    if not house or not fullName or fullName == "" then
+        return House.DIPLOMACY.NEUTRAL, "NONE", nil
+    end
+
+    local state, verifiedHid = House.GetCharacterVerificationState(fullName)
+    if state == House.STATE.VERIFIED and verifiedHid then
+        local st = (house.diplomacy and house.diplomacy[verifiedHid]) or House.DIPLOMACY.NEUTRAL
+        if st ~= House.DIPLOMACY.ALLIED and st ~= House.DIPLOMACY.RIVAL then
+            st = House.DIPLOMACY.NEUTRAL
+        end
+        return st, "HOUSE", verifiedHid
+    end
+
+    local ck = ns.Api.CompactName(fullName)
+    local _, sur = ns.Api.SplitFullName(fullName)
+    local sk = sur and ns.Api.NormalizeSurnameKey(sur) or nil
+    local pfxLen = #House.CHAR_DIPLO_PREFIX
+    local surnameStatus = nil
+
+    for k, v in pairs(house.diplomacy or {}) do
+        if type(k) == "string" and k:sub(1, pfxLen) == House.CHAR_DIPLO_PREFIX
+            and (v == House.DIPLOMACY.ALLIED or v == House.DIPLOMACY.RIVAL) then
+            local cname = k:sub(pfxLen + 1)
+            if ck and ns.Api.CompactName(cname) == ck then
+                return v, "CHARACTER", nil
+            end
+            if sk then
+                local _, csur = ns.Api.SplitFullName(cname)
+                if csur and ns.Api.NormalizeSurnameKey(csur) == sk then
+                    if v == House.DIPLOMACY.ALLIED or surnameStatus == nil then
+                        surnameStatus = v
+                    end
+                end
+            end
+        end
+    end
+
+    if surnameStatus then
+        return surnameStatus, "SURNAME_GROUP", nil
+    end
+    return House.DIPLOMACY.NEUTRAL, "NONE", nil
+end
+
+-- Returns a unified list of same-faction Houses + unverified surname groups built from char:* diplomacy entries.
+function House.GetGroupedSameFactionFamilies(optionalHouseId)
+    local db = ns.DB.GetAccountDB()
+    local myHouse = optionalHouseId and House.GetHouse(optionalHouseId) or House.GetMyHouse()
+    local myHid = myHouse and myHouse.houseId or nil
+    local list = {}
+
+    -- 1. All known Verified Houses
+    for hid, h in pairs(db.houses or {}) do
+        if hid ~= myHid then
+            local dip = (myHouse and myHouse.diplomacy and myHouse.diplomacy[hid]) or House.DIPLOMACY.NEUTRAL
+            if dip ~= House.DIPLOMACY.ALLIED and dip ~= House.DIPLOMACY.RIVAL then
+                dip = House.DIPLOMACY.NEUTRAL
+            end
+            local members = House.GetVerifiedMembers(hid)
+            list[#list + 1] = {
+                verified = true,
+                houseId = hid,
+                groupKey = hid,
+                displayName = h.displayName or hid,
+                surname = h.surname,
+                surnameKey = ns.Api.NormalizeSurnameKey(h.surname),
+                diplomacy = dip,
+                memberCount = #members,
+                contacts = {},
+            }
+        end
+    end
+
+    -- 2. Group unverified char:<FirstName> <Surname> entries from myHouse.diplomacy by surname
+    if myHouse and myHouse.diplomacy then
+        local pfxLen = #House.CHAR_DIPLO_PREFIX
+        local groups = {}
+        for k, v in pairs(myHouse.diplomacy) do
+            if type(k) == "string" and k:sub(1, pfxLen) == House.CHAR_DIPLO_PREFIX
+                and (v == House.DIPLOMACY.ALLIED or v == House.DIPLOMACY.RIVAL) then
+                local fullName = k:sub(pfxLen + 1)
+                local _, sur = ns.Api.SplitFullName(fullName)
+                local sk = sur and ns.Api.NormalizeSurnameKey(sur) or nil
+                if sk then
+                    local g = groups[sk]
+                    if not g then
+                        g = {
+                            verified = false,
+                            houseId = nil,
+                            groupKey = "unverified:" .. sk,
+                            displayName = sur .. " Family",
+                            surname = sur,
+                            surnameKey = sk,
+                            diplomacy = v,
+                            contacts = {},
+                        }
+                        groups[sk] = g
+                    end
+                    g.contacts[#g.contacts + 1] = fullName
+                    if v == House.DIPLOMACY.ALLIED then
+                        g.diplomacy = House.DIPLOMACY.ALLIED
+                    end
+                end
+            end
+        end
+
+        for _, g in pairs(groups) do
+            table.sort(g.contacts)
+            g.memberCount = #g.contacts
+            list[#list + 1] = g
+        end
+    end
+
+    local ord = { ALLIED = 1, NEUTRAL = 2, RIVAL = 3 }
+    table.sort(list, function(a, b)
+        if a.diplomacy ~= b.diplomacy then
+            return (ord[a.diplomacy] or 9) < (ord[b.diplomacy] or 9)
+        end
+        if a.verified ~= b.verified then
+            return a.verified and not b.verified
+        end
+        return tostring(a.displayName) < tostring(b.displayName)
+    end)
+    return list
+end
+
+-- Auto-upgrades char:<FullName> diplomacy entries in myHouse to verifiedHouse.houseId
+-- ONLY when that exact character is verified inside verifiedHouse.members (prevents namesake hijacking).
+function House.ReconcileCharacterDiplomacyForHouse(verifiedHouse)
+    if type(verifiedHouse) ~= "table" or not verifiedHouse.houseId or not verifiedHouse.members then
+        return 0
+    end
+    local myHouse = House.GetMyHouse()
+    if not myHouse or myHouse.houseId == verifiedHouse.houseId or not myHouse.diplomacy then
+        return 0
+    end
+
+    local pfxLen = #House.CHAR_DIPLO_PREFIX
+    local matchedKeys = {}
+    local promotedStatus = nil
+
+    for k, v in pairs(myHouse.diplomacy) do
+        if type(k) == "string" and k:sub(1, pfxLen) == House.CHAR_DIPLO_PREFIX
+            and (v == House.DIPLOMACY.ALLIED or v == House.DIPLOMACY.RIVAL) then
+            local fullName = k:sub(pfxLen + 1)
+            local ck = ns.Api.CompactName(fullName)
+            if ck and verifiedHouse.members[ck] then
+                matchedKeys[#matchedKeys + 1] = k
+                if v == House.DIPLOMACY.ALLIED or promotedStatus == nil then
+                    promotedStatus = v
+                end
+            end
+        end
+    end
+
+    if #matchedKeys == 0 then
+        return 0
+    end
+
+    for i = 1, #matchedKeys do
+        myHouse.diplomacy[matchedKeys[i]] = nil
+    end
+    local existingHouseStatus = myHouse.diplomacy[verifiedHouse.houseId]
+    if existingHouseStatus ~= House.DIPLOMACY.ALLIED then
+        myHouse.diplomacy[verifiedHouse.houseId] = promotedStatus
+    end
+
+    local key = House.GetMySigningKey()
+    if House.IsLeader(myHouse) and key and key ~= "" then
+        local actor = GetActorIdentity()
+        BumpAndSign(myHouse, key, actor and actor.fullName or nil)
+    end
+
+    ns.RecordLog("HOUSE", string.format(
+        "Auto-upgraded %d character ally contact(s) to verified House %s (%s)",
+        #matchedKeys, verifiedHouse.houseId, tostring(myHouse.diplomacy[verifiedHouse.houseId])
+    ))
+    ns.FireCallback("DIPLOMACY_UPDATED", verifiedHouse.houseId, myHouse.diplomacy[verifiedHouse.houseId])
+    ns.FireCallback("HOUSE_UPDATED", myHouse.houseId, myHouse)
+    return #matchedKeys
 end
 
 function House.SetEnemyFeud(surname, status, actorFullName)
@@ -1101,6 +1392,7 @@ function House.ApplyRemoteManifest(manifest, senderFullName, isDirectFromSender)
     end
 
     db.houses[stored.houseId] = stored
+    House.ReconcileCharacterDiplomacyForHouse(stored)
     ns.FireCallback("HOUSE_UPDATED", stored.houseId, stored)
     return true, stored
 end

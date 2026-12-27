@@ -163,8 +163,10 @@ ns.RegisterLocale("enUS", "English (US)", {
     ALLIES_BTN_TRUSTED = "Trusted",
     ALLIES_BTN_RIVAL = "Rival",
     ALLIES_BTN_NEUTRAL = "Neutral",
-    ALLIES_DIPLO_LBL = "Set Diplomacy (House ID):",
+    ALLIES_DIPLO_LBL = "Add Ally (Name or HouseId):",
+    ALLIES_ERR_NO_TARGET = "No valid friendly player targeted.",
     ALLIES_ROW_FMT = "%s (%s)  |  [%s]  |  |c%s%s (%d)|r  |  Members: %d",
+    ALLIES_ROW_UNVERIFIED_FMT = "%s (Unverified)  |  [%s]  |  Contacts: %s",
 
     -- Diagrams Tab
     DIAG_BTN_TREE = "Family Tree",
@@ -179,6 +181,8 @@ ns.RegisterLocale("enUS", "English (US)", {
     DIAG_SUB_ALLIED = "ALLIED House",
     DIAG_SUB_RIVAL = "RIVAL House",
     DIAG_SUB_NEUTRAL = "Neutral House",
+    DIAG_SUB_UNVERIFIED_FMT = "%s (Unverified: %d)",
+    DIAG_TIP_CONTACTS = "Contacts: %s",
     DIAG_FILTER_ALL = "All",
     DIAG_FILTER_ALLIES = "Allies",
     DIAG_FILTER_ENEMIES = "Enemies",
@@ -283,7 +287,12 @@ ns.RegisterLocale("enUS", "English (US)", {
     TIP_VERIFIED_ALLIED = "[Verified - Allied]",
     TIP_VERIFIED_RIVAL = "[Verified - Rival]",
     TIP_DENIED = "[Denied]",
+    TIP_ALLIED_CONTACT = "[Allied Contact]",
+    TIP_RIVAL_CONTACT = "[Rival Contact]",
     TIP_SURNAME_DENIED_FMT = "Surname: %s %s",
+    TIP_SURNAME_CONTACT_FMT = "Surname: %s %s",
+    TIP_SURNAME_GROUP_ALLY_FMT = "Surname: %s (Unverified - Allied Family)",
+    TIP_SURNAME_GROUP_RIVAL_FMT = "Surname: %s (Unverified - Rival Family)",
     TIP_SURNAME_UNVERIFIED_FMT = "Surname: %s (Unverified)",
 
     -- PvP Toast

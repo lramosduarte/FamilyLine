@@ -101,7 +101,30 @@ function Dossier.BuildViewModel(ctx)
         else
             vm.title = string.format(ns.L.DOSSIER_UNLINKED_TITLE, ctx.surname)
             vm.subtitle = (state == ns.House.STATE.DENIED) and ns.L.DOSSIER_DENIED_SUB or ns.L.DOSSIER_UNVERIFIED_SUB
-            vm.diplomacy = ns.House.DIPLOMACY.NEUTRAL
+            local charDip = (ns.House.GetCharacterDiplomacy and ctx.fullName)
+                and ns.House.GetCharacterDiplomacy(ctx.fullName)
+                or ns.House.DIPLOMACY.NEUTRAL
+            vm.diplomacy = charDip
+            -- Populate any allied/rival character contacts tracked under this unverified surname
+            if ns.House.GetGroupedSameFactionFamilies then
+                local sk = ns.Api.NormalizeSurnameKey(ctx.surname)
+                local groups = ns.House.GetGroupedSameFactionFamilies()
+                for i = 1, #groups do
+                    local g = groups[i]
+                    if not g.verified and g.surnameKey == sk then
+                        if vm.diplomacy == ns.House.DIPLOMACY.NEUTRAL then
+                            vm.diplomacy = g.diplomacy
+                        end
+                        for j = 1, #(g.contacts or {}) do
+                            vm.members[#vm.members + 1] = {
+                                fullName = g.contacts[j],
+                                detail = "[" .. g.diplomacy .. " Contact]",
+                            }
+                        end
+                        break
+                    end
+                end
+            end
         end
 
         local repSum = vm.targetKey and ns.Reputation.GetSameFactionSummary(vm.targetKey) or nil
@@ -426,7 +449,12 @@ function Dossier.Refresh()
                 Dossier.Refresh()
             end)
         end
-        if vm.houseId and ns.House.GetMyHouse() and ns.House.IsLeader(ns.House.GetMyHouse()) and vm.houseId ~= ns.House.GetMyHouse().houseId then
+        local myHouse = ns.House.GetMyHouse()
+        local isOtherHouse = vm.houseId and myHouse and vm.houseId ~= myHouse.houseId
+        local canAllyChar = (not vm.houseId) and myHouse and vm.fullName
+            and ns.Api.SplitFullName(vm.fullName) ~= nil
+            and (not ns.House.GetMember(myHouse, vm.fullName))
+        if myHouse and ns.House.IsLeader(myHouse) and (isOtherHouse or canAllyChar) then
             local nextDip = ns.House.DIPLOMACY.ALLIED
             local btnLbl = L.DOSSIER_BTN_SET_ALLIED
             if vm.diplomacy == ns.House.DIPLOMACY.ALLIED then
@@ -437,14 +465,17 @@ function Dossier.Refresh()
                 btnLbl = L.DOSSIER_BTN_CLEAR_DIPLO
             end
             BindAction(f.btn3, btnLbl, function()
-                ns.House.SetDiplomacy(vm.houseId, nextDip)
+                local dipTarget = vm.houseId or vm.fullName
+                local ok, res = ns.House.SetDiplomacy(dipTarget, nextDip)
+                if not ok then
+                    ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
+                end
                 Dossier.Refresh()
                 if ns.LedgerFrame and ns.LedgerFrame.RefreshActiveTab then
                     ns.LedgerFrame.RefreshActiveTab()
                 end
             end)
         end
-        local myHouse = ns.House.GetMyHouse()
         if myHouse and ns.House.CanVerify(myHouse) and ns.Api.NormalizeSurnameKey(vm.surname) == ns.Api.NormalizeSurnameKey(myHouse.surname) then
             if vm.verificationState ~= ns.House.STATE.VERIFIED then
                 BindAction(f.btn4, L.DOSSIER_BTN_VERIFY, function()

@@ -104,7 +104,7 @@ Monitor 3-ring P2P sync peers, packet stats, auto-detected optional integrations
 | `/fl house deny <First Last> [Reason]` | Mark an unaffiliated namesake as Denied/Impostor |
 | `/fl house policy <leaders\|any>` | Set who can verify new members |
 | `/fl house pass <Pass> [auto\|approval]` | Configure optional House invite password and join policy |
-| `/fl house <ally\|rival\|neutral> <HouseId>` | Set diplomacy status with another same-faction House |
+| `/fl house <ally\|rival\|neutral> <First Last \| HouseId>` | Set diplomacy with a friendly player (auto-grouped by surname & auto-upgraded on House verification) or verified HouseId |
 | `/fl house feud <Surname> [sworn\|clear]` | Declare or clear an opposite-faction family as a Sworn Enemy (synced in manifest) |
 | `/fl house reclaim` | Reclaim `PATRIARCH` role if you hold the House's local signing key |
 | `/fl rep <Surname>` | Print opposite-faction family reputation & Weekly/Monthly/All-Time kills |
@@ -173,7 +173,7 @@ Additional language packs (`FamilyLine_Locale_<code>`) and third-party plugins i
 luajit Tests/run_tests.lua
 ```
 
-Runs 660+ offline unit and protocol simulation tests covering Core-only operation, pure-Lua SHA-256/HMAC, separate Houses, kinship verification, Sworn Enemy feuds & 2-hop Allied relation discovery, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, `FamilyLineAPI` v3 lifecycle & v1→v2 DB migration, isolated satellite extension suites (`FamilyLine_HeadHunter`, `FamilyLine_QuestSync`, `FamilyLine_Diagrams`), `.pkgmeta` packaging, and strict `enUS`/`ptBR` localization parity.
+Runs 675+ offline unit and protocol simulation tests covering Core-only operation, pure-Lua SHA-256/HMAC, separate Houses, kinship verification, character-based allies with automatic surname grouping & safe House verification auto-upgrade, Sworn Enemy feuds & 2-hop Allied relation discovery, Family Chat filtering, CLEU-free tracking, dual-axis reputation, 3-ring P2P chunked sync, `FamilyLineAPI` v3 lifecycle & v1→v2 DB migration, isolated satellite extension suites (`FamilyLine_HeadHunter`, `FamilyLine_QuestSync`, `FamilyLine_Diagrams`), `.pkgmeta` packaging, and strict `enUS`/`ptBR` localization parity.
 
 See [specs/specs.md](specs/specs.md) and [AGENTS.md](AGENTS.md) for the complete architecture and roadmap.
 

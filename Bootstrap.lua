@@ -224,9 +224,9 @@ local function HandleHouseCommand(rest)
         end
         ns.Print(string.format(L.HOUSE_PASS_SET, jp))
     elseif sub == "ally" or sub == "rival" or sub == "neutral" then
-        local targetId = args:match("^(%S+)$")
-        if not targetId then
-            ns.Warn("Usage: /fl house " .. sub .. " <HouseId>")
+        local targetId = (args or ""):match("^%s*(.-)%s*$")
+        if not targetId or targetId == "" then
+            ns.Warn("Usage: /fl house " .. sub .. " <FirstName Surname | HouseId>")
             return
         end
         local map = {
@@ -234,12 +234,12 @@ local function HandleHouseCommand(rest)
             rival = ns.House.DIPLOMACY.RIVAL,
             neutral = ns.House.DIPLOMACY.NEUTRAL,
         }
-        local ok, err = ns.House.SetDiplomacy(targetId, map[sub])
+        local ok, res = ns.House.SetDiplomacy(targetId, map[sub])
         if not ok then
-            ns.Warn(string.format(L.HOUSE_ERROR, tostring(err)))
+            ns.Warn(string.format(L.HOUSE_ERROR, tostring(res)))
             return
         end
-        ns.Print(string.format(L.HOUSE_DIPLO_SET, targetId, map[sub]))
+        ns.Print(string.format(L.HOUSE_DIPLO_SET, tostring(res or targetId), map[sub]))
     elseif sub == "feud" then
         local sur, mode = args:match("^(%S+)%s*(%S*)$")
         if not sur then

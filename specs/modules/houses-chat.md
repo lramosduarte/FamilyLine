@@ -37,10 +37,12 @@ Implements the **Same-Faction Family House** domain: independent Houses sharing 
    - Remote manifests MUST pass `VerifyManifestSignature` (or direct server-authenticated verifier rules) and monotonic `manifestVersion` checks before overwriting local state.
 5. **Password Privacy:** House join passwords NEVER travel in cleartext; applicants send `HMAC(passwordHash, nonce + applicantCompactKey)`.
 6. **Channel Hygiene:** Custom channel passwords reset when empty in WoW; leaders auto-restore the password on join. Denied impostors are suppressed in chat output.
-7. **Diplomacy & Sworn Enemy Feuds (Signed in Manifest):**
-   - Same-faction Houses: `ALLIED`, `NEUTRAL`, `RIVAL` (`house.diplomacy[targetHouseId]`).
+7. **Diplomacy, Character Allies & Sworn Enemy Feuds (Signed in Manifest):**
+   - Same-faction verified Houses: `ALLIED`, `NEUTRAL`, `RIVAL` (`house.diplomacy[targetHouseId]`).
+   - Same-faction pre-House characters (when the friend has no House yet): `house.diplomacy["char:<FirstName> <Surname>"] = "ALLIED" | "RIVAL"`, grouped automatically by surname into unverified family entries in UI and Diagrams.
+   - **Automatic Verification Upgrade (`ReconcileCharacterDiplomacyForHouse`):** When a verified House manifest arrives (via P2P sync or local founding) containing a marked `char:<FullName>` as a verified member, that character entry is automatically promoted to the verified `houseId` alliance/rivalry (a namesake House that does NOT include that specific character is NEVER auto-upgraded).
    - Opposite-faction Enemy Families: `SWORN_ENEMY` stored inside `house.diplomacy["enemy:" .. surnameKey] = "SWORN_ENEMY"` (100% backward-compatible with `FamLn1` v1 wire framing & `Crypto.CanonicalizeManifest`).
-   - Managed by leaders (`PATRIARCH`/`ELDER`) via `House.SetEnemyFeud(surname, status)` or `/fl house feud <Surname> [sworn|clear]`.
+   - Managed by leaders (`PATRIARCH`/`ELDER`) via `House.SetDiplomacy(houseIdOrFullName, status)`, `House.SetEnemyFeud(surname, status)`, or `/fl house ally|rival|neutral <FirstName Surname | HouseId>`.
    - **2-Hop Allied Relation Discovery (`House.GetAlliedRelationsForTarget`):** For any enemy surname or same-faction House, inspects all `ALLIED` Houses' synced manifests (`SWORN_ENEMY`, `RIVAL`, `ALLIED`) plus recent PvP events against verified members of Allied Houses (`ATTACKED_ALLY`).
 8. **Signing-Key Recovery (`House.ReclaimPatriarchWithKey`):** Verified members holding the House's valid local signing key can reclaim `PATRIARCH` via `/fl house reclaim`.
 

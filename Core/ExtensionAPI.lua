@@ -717,6 +717,27 @@ function Ext.GetHouseDiplomacy(targetHouseId)
     return "NEUTRAL"
 end
 
+function Ext.GetCharacterDiplomacy(fullName, optionalHouseId)
+    if ns.House and ns.House.GetCharacterDiplomacy then
+        return ns.House.GetCharacterDiplomacy(fullName, optionalHouseId)
+    end
+    return "NEUTRAL", "NONE", nil
+end
+
+function Ext.GetGroupedSameFactionFamilies(optionalHouseId)
+    if ns.House and ns.House.GetGroupedSameFactionFamilies then
+        return ns.House.GetGroupedSameFactionFamilies(optionalHouseId)
+    end
+    return {}
+end
+
+function Ext.SetUnverifiedFamilyDiplomacy(surname, status)
+    if ns.House and ns.House.SetUnverifiedFamilyDiplomacy then
+        return ns.House.SetUnverifiedFamilyDiplomacy(surname, status)
+    end
+    return false, "HOUSE_NOT_READY"
+end
+
 function Ext.IsHouseLeader(houseId)
     local house = houseId and Ext.GetHouse(houseId) or Ext.GetMyHouse()
     if not house or not ns.House or not ns.House.IsLeader then
@@ -895,7 +916,10 @@ FamilyLineAPI = {
     IsVerifiedMember = Ext.IsVerifiedMember,
     IsHouseLeader = Ext.IsHouseLeader,
     GetHouseDiplomacy = Ext.GetHouseDiplomacy,
+    GetCharacterDiplomacy = Ext.GetCharacterDiplomacy,
+    GetGroupedSameFactionFamilies = Ext.GetGroupedSameFactionFamilies,
     SetHouseDiplomacy = Ext.SetHouseDiplomacy,
+    SetUnverifiedFamilyDiplomacy = Ext.SetUnverifiedFamilyDiplomacy,
     SetEnemyFeud = Ext.SetEnemyFeud,
     GetEnemyFeud = Ext.GetEnemyFeud,
     GetHouseEnemyFeuds = Ext.GetHouseEnemyFeuds,

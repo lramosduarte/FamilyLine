@@ -26,6 +26,8 @@ FamilyLineAPI.RegisterExtensionStrings(EXT_ID, "enUS", {
     DIAG_SUB_ALLIED = "Allied House",
     DIAG_SUB_RIVAL = "Rival House",
     DIAG_SUB_NEUTRAL = "Neutral House",
+    DIAG_SUB_UNVERIFIED_FMT = "%s (Unverified: %d)",
+    DIAG_TIP_CONTACTS = "Contacts: %s",
     DIAG_BTN_TREE = "Family Tree",
     DIAG_BTN_DIPLOMACY = "Diplomacy & Feuds",
     DIAG_BTN_REFRESH = "Refresh",
@@ -446,8 +448,13 @@ function Diagrams.RenderInto(panel)
         card:SetScript("OnClick", function()
             if n.kind == "ENEMY" and n.surname then
                 FamilyLineAPI.OpenDossierForSurname(n.surname, true)
-            elseif (n.kind == "ALLIED" or n.kind == "RIVAL" or n.kind == "HUB") and n.houseId then
+            elseif (n.kind == "ALLIED" or n.kind == "RIVAL" or n.kind == "NEUTRAL" or n.kind == "HUB") and n.houseId then
                 FamilyLineAPI.OpenDossierForHouse(n.houseId)
+            elseif (n.kind == "ALLIED" or n.kind == "RIVAL" or n.kind == "NEUTRAL") and n.surname then
+                FamilyLineAPI.OpenDossierForPlayer((n.contacts and n.contacts[1]) or n.title, {
+                    surname = n.surname,
+                    isEnemy = false,
+                })
             elseif n.kind == "HUB" and n.surname then
                 FamilyLineAPI.OpenDossierForSurname(n.surname, false)
             elseif n.kind == "MEMBER" and n.fullName then

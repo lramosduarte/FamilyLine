@@ -1,6 +1,6 @@
 # FamilyLine — Master Product & Modular Architecture Specification
 
-> **Status:** v0.5.0 Released — Modular Core (`FamilyLineAPI` v3), Sworn Enemy Feuds, 2-Hop Allied Spotlight Diagrams & Per-Module `AGENTS.md` (663 Offline Tests Passing)  
+> **Status:** v0.6.0 Released — Modular Core (`FamilyLineAPI` v3), Character Allies with Safe Auto-Upgrade, Sworn Enemy Feuds, 2-Hop Allied Spotlight Diagrams & Per-Module `AGENTS.md` (678 Offline Tests Passing)  
 > **Addon Name:** `FamilyLine` (Slash commands: `/fl`, `/familyline`, `/fc`; Sync prefix: `FamLn1`; Public API: `FamilyLineAPI` v3)  
 > **Target Client:** World of Warcraft: Forever (`## Interface: 16001, 16002, 16003`, 12.0/Midnight UI engine)  
 > **Default Language:** English (`enUS`) — core, docs, UI, and tests are 100% English; translations ship exclusively as optional satellite addons (`FamilyLine_Locale_*`).

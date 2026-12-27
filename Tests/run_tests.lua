@@ -1745,6 +1745,104 @@ do
     alliedH.diplomacy["enemy:shadow"] = nil
 end
 
+-- ============================================================
+-- 17. Character-Based Allies -> Family Grouping -> Safe Auto-Upgrade on Verified Manifest
+-- ============================================================
+(function()
+    -- Add two characters of the same unverified family ("Theron Silva" & "Ana Silva") as ALLIED
+    local okC1, resC1, verC1 = ns.House.SetDiplomacy("Theron Silva", ns.House.DIPLOMACY.ALLIED)
+    Assert(okC1 == true and resC1 == "char:Theron Silva" and verC1 == false, "SetDiplomacy accepts unverified character name Theron Silva")
+    local okC2, resC2, verC2 = ns.House.SetDiplomacy("Ana Silva", ns.House.DIPLOMACY.ALLIED)
+    Assert(okC2 == true and resC2 == "char:Ana Silva" and verC2 == false, "SetDiplomacy accepts second character Ana Silva")
+
+    -- Grouped automatically into ONE unverified "Silva Family" with 2 contacts!
+    local grouped = FamilyLineAPI.GetGroupedSameFactionFamilies()
+    local silvaGroup = nil
+    for i = 1, #grouped do
+        if not grouped[i].verified and grouped[i].surnameKey == "silva" then
+            silvaGroup = grouped[i]
+        end
+    end
+    Assert(silvaGroup ~= nil, "Unverified character allies grouped into single Silva Family entry")
+    AssertEq(silvaGroup.diplomacy, "ALLIED", "Grouped Silva Family has ALLIED status")
+    AssertEq(silvaGroup.memberCount, 2, "Grouped Silva Family contains both Theron Silva and Ana Silva")
+
+    -- Tooltip shows [Allied Contact] for Theron Silva and (Unverified - Allied Family) for namesake Joao Silva
+    local theronTip = ns.Tooltip.BuildLines({ fullName = "Theron Silva", firstName = "Theron", surname = "Silva", isEnemy = false })
+    Assert(#theronTip >= 1 and theronTip[1].left:find("Allied Contact") ~= nil, "Tooltip displays [Allied Contact] for marked character")
+    local joaoTip = ns.Tooltip.BuildLines({ fullName = "Joao Silva", firstName = "Joao", surname = "Silva", isEnemy = false })
+    Assert(#joaoTip >= 1 and joaoTip[1].left:find("Allied Family") ~= nil, "Tooltip displays (Unverified - Allied Family) for unverified namesake")
+
+    -- Manifest wire serialization preserves char:Theron Silva cleanly across P2P sync
+    local serCharM = ns.Sync.SerializeHouseManifest(myHouse)
+    local desCharM = ns.Sync.DeserializeHouseManifest(serCharM)
+    Assert(desCharM ~= nil and desCharM.diplomacy["char:Theron Silva"] == "ALLIED", "Signed manifest preserves char:Theron Silva across FamLn1")
+
+    -- Security test: An unrelated namesake House ("Evil Silva", WITHOUT Theron/Ana) must NOT steal the alliance!
+    local fakeKey = ns.Crypto.GenerateSecret("fake_silva_house")
+    local fakeFp = ns.Crypto.DerivePublicFingerprint(fakeKey)
+    local fakeHid = ns.Crypto.DeriveHouseId("Silva", fakeFp)
+    local fakeManifest = {
+        houseId = fakeHid,
+        surname = "Silva",
+        displayName = "Impostor Silva Clan",
+        founderKey = "evilsilva",
+        founderName = "Evil Silva",
+        pubFingerprint = fakeFp,
+        manifestVersion = 1,
+        verifyPolicy = "LEADERS_ONLY",
+        joinPolicy = "INVITE_ONLY",
+        channelName = "FakeSilva",
+        updatedAt = tNow + 300,
+        members = {
+            evilsilva = { fullName = "Evil Silva", compactKey = "evilsilva", role = "PATRIARCH", relation = "Founder" },
+        },
+        denied = {},
+        diplomacy = {},
+    }
+    fakeManifest.signature = ns.Crypto.SignManifest(fakeManifest, fakeKey)
+    Assert(ns.House.ApplyRemoteManifest(fakeManifest, "Evil Silva", true), "Applies unrelated Silva namesake manifest")
+    AssertEq(ns.House.GetDiplomacy(fakeHid), "NEUTRAL", "Namesake House WITHOUT Theron/Ana does NOT steal alliance")
+
+    -- Real House Silva manifest WITH Theron Silva verified -> AUTOMATICALLY upgrades alliance to Verified House!
+    local realKey = ns.Crypto.GenerateSecret("real_silva_house")
+    local realFp = ns.Crypto.DerivePublicFingerprint(realKey)
+    local realHid = ns.Crypto.DeriveHouseId("Silva", realFp)
+    local realManifest = {
+        houseId = realHid,
+        surname = "Silva",
+        displayName = "House Silva",
+        founderKey = "theronsilva",
+        founderName = "Theron Silva",
+        pubFingerprint = realFp,
+        manifestVersion = 1,
+        verifyPolicy = "LEADERS_ONLY",
+        joinPolicy = "INVITE_ONLY",
+        channelName = "RealSilva",
+        updatedAt = tNow + 310,
+        members = {
+            theronsilva = { fullName = "Theron Silva", compactKey = "theronsilva", role = "PATRIARCH", relation = "Founder" },
+            anasilva = { fullName = "Ana Silva", compactKey = "anasilva", role = "MEMBER", relation = "Sister" },
+        },
+        denied = {},
+        diplomacy = {},
+    }
+    realManifest.signature = ns.Crypto.SignManifest(realManifest, realKey)
+    Assert(ns.House.ApplyRemoteManifest(realManifest, "Theron Silva", true), "Applies verified House Silva manifest")
+    AssertEq(ns.House.GetDiplomacy(realHid), "ALLIED", "Auto-upgrades alliance to verified House Silva (realHid)!")
+    AssertEq(myHouse.diplomacy["char:Theron Silva"], nil, "Cleans up old char:Theron Silva after auto-upgrade")
+    AssertEq(myHouse.diplomacy["char:Ana Silva"], nil, "Cleans up old char:Ana Silva after auto-upgrade")
+
+    -- Verified tooltip now shows [Verified - Allied]!
+    local upgradedTip = ns.Tooltip.BuildLines({ fullName = "Theron Silva", firstName = "Theron", surname = "Silva", isEnemy = false })
+    Assert(#upgradedTip >= 1 and upgradedTip[1].left:find("Verified %- Allied") ~= nil, "Tooltip automatically upgrades to [Verified - Allied] after House verification")
+
+    -- Clean up test Houses & diplomacy
+    ns.House.SetDiplomacy(realHid, ns.House.DIPLOMACY.NEUTRAL)
+    FamilyLineDB.houses[fakeHid] = nil
+    FamilyLineDB.houses[realHid] = nil
+end)()
+
 _G.CreateFrame = origCreateFrame
 _G.UIParent = origUIParent
 end
